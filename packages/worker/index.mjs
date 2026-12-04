@@ -178,7 +178,7 @@ export default {
         return jsonRes({
           ok: true,
           protocol: "ClauseCover",
-          runtime: "cloudflare-workers-edge",
+          runtime: "cloudflare-pages-edge",
           version: "1.0.0",
           presets: DEFAULT_PRESET_CLAUSES,
           underwriters: UNDERWRITER_DESKS,
