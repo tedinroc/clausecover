@@ -1,6 +1,10 @@
 # ClauseCover
 
+![ClauseCover Cover](docs/media/cover.jpg)
+
 **A Two-Sided Plain-English Parametric DeFi Protection Market.**
+
+🌐 **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.tedinroc-alpha-node.workers.dev
 
 Write any verifiable plain-English DeFi, DAO governance, exploit, or stablecoin depeg risk clause anchored on **Ethereum ENS (`clausecover.eth`)**. Three competing frontier-lab AI underwriter agents (**Anthropic**, **OpenAI**, **DeepSeek**) price the clause live against on-chain/governance telemetry and lock 100% payout collateral into a **Hedera `PolicyVault`**. Payouts require **2-of-3 independent frontier-lab verbatim-cited consensus** on a pre-signed nested Hedera Schedule (`KeyList(2-of-2: [Underwriter, Threshold(2-of-3)])`) — and the same 2-of-3 EIP-712 quorum simultaneously surges **Uniswap v4 `ClauseCoverHook`** dynamic swap fees (`0.05% -> 1.50%`) to shield LPs from event-driven toxic flow (LVR). If no event occurs, **Hedera HIP-1215 (`0x16b`)** expires the policy and refunds collateral automatically.
 
@@ -69,15 +73,24 @@ sequenceDiagram
 - **Hedera Testnet (`chainId 296`):**
   - `PolicyVault.sol`: [`0.0.11732331`](https://hashscan.io/testnet/contract/0.0.11732331) (`0x8fd6261b2ceed116dac23dc7af39c4b7db059f68`)
   - HCS Audit Ledger: [`0.0.11732235`](https://hashscan.io/testnet/topic/0.0.11732235)
-  - Live Proof #1 (2-of-3 Nested Schedule Payout — `+0.5 HBAR` paid by Hedera network): Schedule [`0.0.11732337`](https://hashscan.io/testnet/schedule/0.0.11732337) · Trigger Account [`0.0.11732332`](https://hashscan.io/testnet/account/0.0.11732332)
-  - Live Proof #2 (HIP-1215 `0x16b` Auto-Expiry Schedule + Fallback Refund): Schedule [`0.0.11732347`](https://hashscan.io/testnet/schedule/0.0.11732347)
-  - Live Proof #3 (Pre-Registered Weekend Flagship — Live Ampleforth DAO Dissolution Vote closing Sat Dec 5, 2026): see [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json)
-- **Ethereum Sepolia (`chainId 11155111` — Uniswap v4):**
-  - `ClauseCoverHook.sol` (`CREATE2` flag mask `0x2080`: `BEFORE_INITIALIZE | BEFORE_SWAP`): see [`deployments/sepolia-v4.json`](deployments/sepolia-v4.json)
+  - Live Proof #1 (2-of-3 Nested Schedule Payout — `+0.5 HBAR` natively paid by Hedera Consensus): Schedule [`0.0.11732337`](https://hashscan.io/testnet/schedule/0.0.11732337) · Trigger Account [`0.0.11732332`](https://hashscan.io/testnet/account/0.0.11732332)
+  - Live Proof #2 (HIP-1215 `0x16b` Auto-Expiry Schedule + Fallback Refund): Schedule [`0.0.11732347`](https://hashscan.io/testnet/schedule/0.0.11732347) · Expiry Settlement Tx [`0xdea37de3…`](https://hashscan.io/testnet/transaction/0xdea37de316911cfb5c05fb102cf91ec599f770606c63d63f1d44ee138816f10b)
+  - Live Proof #3 (Pre-Registered Weekend Flagship — Live Ampleforth DAO Dissolution Vote closing Sat Dec 5, 2026): Schedule [`0.0.11732410`](https://hashscan.io/testnet/schedule/0.0.11732410) · Bind Tx [`0xcd04b25d…`](https://hashscan.io/testnet/transaction/0xcd04b25d1a067caf8c731f99d6a28470bbfde8dae0822b6a24831c914504b20b) · HCS Pre-Reg Seq `#6`
+- **Ethereum Sepolia (`chainId 11155111` — Official Uniswap v4):**
+  - `ClauseCoverHook.sol` (`CREATE2` flag mask `0x2080`: `BEFORE_INITIALIZE | BEFORE_SWAP`): [`0x100296557f2531Ef1b49bE75755C367326D56080`](https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080)
   - Official Uniswap v4 `PoolManager`: `0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`
+  - Initialized Dynamic-Fee `USDC / WETH` Pool (`0x800000`): [`0x5185ec56…`](https://sepolia.etherscan.io/tx/0x5185ec56c5b294119272b1ede3d9fbe58b8619c9db3a3f865e558b18357820fb)
+  - Live 2-of-3 EIP-712 Lab Quorum Fee Surge (`0.05% -> 0.30%`): [`0x6df5b995…`](https://sepolia.etherscan.io/tx/0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6)
   - Uniswap v4 technical feedback: [`FEEDBACK.md`](FEEDBACK.md)
 - **Ethereum ENS (`clausecover.eth`):**
-  - Policy Root & ENSIP-25/26 records: [`packages/ens/index.mjs`](packages/ens/index.mjs) · Mainnet registrar script: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+  - Live Policy Root & ENSIP-25/26 resolver: [`packages/ens/index.mjs`](packages/ens/index.mjs) · Atomic Mainnet Commit-Reveal registrar: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+
+### Live UI Walkthrough Screenshots
+| Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
+| :---: | :---: |
+| ![Market Desk](docs/media/01-market-desk-rfq.png) | ![Tribunal](docs/media/02-tribunal-injection-blocked.png) |
+| **Uniswap v4 LP Shield & Hedera Proofs** | **ENS Policy Root & Live HCS Trail** |
+| ![v4 Proofs](docs/media/03-v4-shield-and-proofs.png) | ![ENS HCS](docs/media/04-ens-and-hcs-audit.png) |
 
 ---
 

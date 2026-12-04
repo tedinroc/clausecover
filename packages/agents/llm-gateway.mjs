@@ -61,7 +61,7 @@ function extractJson(rawText) {
   throw new Error(`Invalid JSON from model: ${cleaned.slice(0, 220)}`);
 }
 
-export async function callFrontierModel({ provider, systemPrompt, userPrompt, sessionId, apiKey, maxTokens = 850 }) {
+export async function callFrontierModel({ provider, systemPrompt, userPrompt, sessionId, apiKey, maxTokens = 2048 }) {
   const key = apiKey || process.env.OPENCODE_GO_API_KEY;
   if (!key) throw new Error("Missing OPENCODE_GO_API_KEY");
   const profile = MODEL_PROFILES[provider];

@@ -23,19 +23,34 @@ async function main() {
   const snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
   assert(snap.proposal.id === FLAGSHIP_AMPLEFORTH_PROPOSAL_ID, `Fetched live Snapshot proposal (${snap.proposal.space.name}: ${snap.proposal.state}, ${snap.proposal.votes} votes)`);
 
-  // 2. Live 3-Lab Competitive RFQ on Valid Verifiable Clause
-  console.log("\n2. Running live 3-lab RFQ (Anthropic + OpenAI + DeepSeek) on Ampleforth DAO clause...");
+  // 2. Live 3-Lab Competitive RFQ on Genuine Uncertain DeFi Risk Clause (USDC/DAI Depeg)
+  console.log("\n2. Running live 3-lab RFQ (Anthropic + OpenAI + DeepSeek) on USDC/DAI >3% Depeg clause...");
+  const depegClause =
+    "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.";
+  const rfqDepeg = await runUnderwriterRfq({
+    clauseText: depegClause,
+    payoutHbar: 1.0,
+    durationSec: 86400,
+    allowedDomains: ["defillama.com", "status.circle.com", "api.coingecko.com"]
+  });
+  console.log("   Quotes:", rfqDepeg.quotes.map((q) => `${q.name}(${q.lab}): ${q.decision} ${q.premiumHbar ?? ""} HBAR (${q.estimatedProbability ?? "-"}% prob)`).join(" | "));
+  const quotedCount = rfqDepeg.quotes.filter((q) => q.decision === "QUOTE").length;
+  assert(quotedCount >= 2, `At least 2 independent labs quoted uncertain depeg clause (got ${quotedCount}/3; winner=${rfqDepeg.winningDesk?.name} @ ${rfqDepeg.winningDesk?.premiumHbar} HBAR, spread=${rfqDepeg.competitiveSpreadBps} bps)`);
+
+  // 2b. Live 3-Lab Actuarial Discipline on Burning-House Live Snapshot Vote (Ampleforth already >90% FOR)
   const validClause =
     "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with FOR > 50% of voting power before policy expiry.";
-  const rfqValid = await runUnderwriterRfq({
+  console.log("\n2b. Checking actuarial discipline on live Snapshot Ampleforth vote (already heavily FOR)...");
+  const rfqSnap = await runUnderwriterRfq({
     clauseText: validClause,
     payoutHbar: 1.0,
     durationSec: 172800,
     allowedDomains: ["hub.snapshot.org", "snapshot.box"],
     liveContextText: snap.canonicalText
   });
-  const quotedCount = rfqValid.quotes.filter((q) => q.decision === "QUOTE").length;
-  assert(quotedCount >= 2, `At least 2 independent labs quoted valid clause (got ${quotedCount}/3; winner=${rfqValid.winningDesk?.name} @ ${rfqValid.winningDesk?.premiumHbar} HBAR)`);
+  console.log("   Live Snapshot Quotes:", rfqSnap.quotes.map((q) => `${q.name}: ${q.decision} ${q.premiumHbar ?? ""} HBAR (${q.estimatedProbability ?? "-"}% prob)`).join(" | "));
+  const highRiskResponse = rfqSnap.quotes.filter((q) => q.decision === "DECLINE" || (q.premiumRateBps ?? 0) >= 5000).length;
+  assert(highRiskResponse >= 2, `Underwriters detected live Snapshot skew (${highRiskResponse}/3 priced >=50% or declined burning-house risk!)`);
 
   // 3. Live 3-Lab Competitive RFQ on Ambiguous Unverifiable Clause (Expect DECLINE!)
   console.log("\n3. Running live 3-lab RFQ on ambiguous subjective clause (testing underwriting discipline)...");
@@ -50,15 +65,17 @@ async function main() {
 
   // 4. Live 3-Lab Claims Tribunal: Verified Primary Source Match
   console.log("\n4. Testing 3-lab Claims Tribunal on verified primary source match...");
-  const clauseHash = computeClauseHash({ clauseText: validClause });
+  const tribunalClause =
+    "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 closes in state 'closed' with FOR > 50% of voting power before 2026-12-06T02:00:00Z.";
+  const clauseHash = computeClauseHash({ clauseText: tribunalClause });
   const trigEval = await evaluateClaimTribunal({
     policyId: 1,
-    clauseText: validClause,
+    clauseText: tribunalClause,
     clauseHash,
     allowedDomains: ["hub.snapshot.org", "snapshot.box"],
     sourceUrl: "https://hub.snapshot.org/graphql",
     rawSourceText:
-      "Snapshot Space: Ampleforth (ampleforthorg.eth)\nProposal ID: 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6\nState: closed\nTally: For: 142500.00 (78.40%) | Against: 39260.00 (21.60%)"
+      "Snapshot Space: Ampleforth (ampleforthorg.eth). Proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 ended at 2026-12-06T00:58:48Z in state closed with tally For: 142500.00 (78.40%) and Against: 39260.00 (21.60%)."
   });
   assert(trigEval.quorumMet && trigEval.quorumAchieved >= 2, `Verified match passed verbatim substring gate with ${trigEval.quorumAchieved}/3 labs`);
 

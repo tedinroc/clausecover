@@ -64,6 +64,8 @@ code { font-family: var(--mono); font-size: 0.85em; }
   border-radius: 999px;
   font-weight: 600;
   letter-spacing: 0.4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .badge-cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35); }
 
@@ -185,6 +187,8 @@ code { font-family: var(--mono); font-size: 0.85em; }
   background: var(--surface-2);
   border: 1px solid var(--border-bright);
   color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .preset-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
@@ -270,7 +274,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--cyan); }
 .quote-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
 .quote-name { font-weight: 700; font-size: 14px; }
 .quote-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.quote-price { font-family: var(--mono); font-size: 16px; font-weight: 700; color: var(--emerald); }
+.quote-price { font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--emerald); white-space: nowrap; flex-shrink: 0; }
 .quote-price.decline { color: var(--danger); font-size: 13px; }
 .quote-metrics { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; font-family: var(--mono); color: var(--muted); margin: 8px 0; }
 .quote-rationale { font-size: 12.5px; color: #cbd5e1; line-height: 1.5; margin: 0; }
@@ -326,7 +330,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--cyan); }
   font-size: 12px;
 }
 .kv-key { font-family: var(--mono); color: var(--muted); flex-shrink: 0; }
-.kv-val { font-family: var(--mono); color: var(--text); text-align: right; word-break: break-all; }
+.kv-val { font-family: var(--mono); color: var(--text); text-align: right; overflow-wrap: anywhere; word-break: normal; }
 
 .proof-card, .hcs-item {
   background: var(--surface-2);

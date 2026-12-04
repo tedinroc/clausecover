@@ -178,7 +178,7 @@ export const DEFAULT_PRESET_CLAUSES = [
     durationSec: 86400,
     allowedDomains: ["defillama.com", "api.coingecko.com", "status.circle.com", "testnet.mirrornode.hedera.com"],
     clauseText:
-      "Triggers payout if an allowlisted primary market or issuer status source confirms that USDC or DAI traded at or below $0.970 USD on a major DEX/CEX venue for at least 30 consecutive minutes, OR Circle/Maker officially announces a redemption pause prior to policy expiry."
+      "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry."
   },
   {
     id: "protocol-exploit-pause",

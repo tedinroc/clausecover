@@ -51,7 +51,7 @@ function buildUnderwriterSystemPrompt(desk) {
     `  "decision": "QUOTE" | "DECLINE",`,
     `  "verifiability_score": number (0 to 100),`,
     `  "estimated_trigger_probability": number (0.01 to 0.95),`,
-    `  "ambiguity_flags": string[],`,
+    `  "ambiguity_flags": string[] (max 2 short items under 8 words each),`,
     `  "rationale": string (concise 1-2 sentences citing specific clause details or live telemetry),`,
     `  "suggested_edge_bps": number (integer 50 to 1200)`,
     `}`,
@@ -92,7 +92,7 @@ export async function runUnderwriterRfq({
           systemPrompt: buildUnderwriterSystemPrompt(desk),
           userPrompt,
           sessionId: `clausecover-rfq-${desk.id}`,
-          maxTokens: 650
+          maxTokens: 2048
         });
         const d = res.parsed;
         const prob = Math.min(0.95, Math.max(0.01, Number(d.estimated_trigger_probability || 0.1)));

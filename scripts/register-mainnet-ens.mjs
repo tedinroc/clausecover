@@ -62,7 +62,7 @@ async function main() {
   const records = buildCanonicalEnsRecords({
     hederaDeployment: hederaDep,
     sepoliaDeployment: sepoliaDep,
-    appUrl: process.env.PUBLIC_APP_URL || "https://clausecover.vercel.app"
+    appUrl: process.env.PUBLIC_APP_URL || "https://clausecover.tedinroc-alpha-node.workers.dev"
   });
 
   const avail = await publicClient.readContract({
