@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+build/
+.next/
+out/
+cache/
+broadcast/**/dry-run/
+*.log
+.DS_Store
+contracts/out/
+contracts/cache/
