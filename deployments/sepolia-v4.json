@@ -1,0 +1,27 @@
+{
+  "deployedAt": "2026-12-04T18:02:03.282Z",
+  "network": "ethereum-sepolia",
+  "chainId": 11155111,
+  "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
+  "clauseCoverHook": {
+    "address": "0x100296557f2531Ef1b49bE75755C367326D56080",
+    "salt": "0x0000000000000000000000000000000000000000000000000000000000008082",
+    "deployTx": "0xcf471d047c45640d4f20b844f3ddb612406bb7ec5532c2fc63fb4ee4dc942d86",
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080"
+  },
+  "v4Pool": {
+    "poolId": "0x02e22ab9d8778603f74d9f9b7085a712248d79d9521ed9e87f61e2eb87edeb4a",
+    "poolKey": {
+      "currency0": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "currency1": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
+      "fee": 8388608,
+      "tickSpacing": 60,
+      "hooks": "0x100296557f2531Ef1b49bE75755C367326D56080"
+    },
+    "initTx": "0x5185ec56c5b294119272b1ede3d9fbe58b8619c9db3a3f865e558b18357820fb",
+    "bindClauseTx": "0x80853b512952a4535b60a9b33cf37c3e90109bd4a17265dc23a3a82b2e08888a",
+    "quorumElevationTx": "0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6",
+    "activeFeePips": 3000,
+    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6"
+  }
+}
