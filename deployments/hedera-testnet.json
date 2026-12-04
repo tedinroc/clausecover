@@ -1,0 +1,99 @@
+{
+  "deployedAt": "2026-12-04T17:59:21.922Z",
+  "network": "hedera-testnet",
+  "chainId": 296,
+  "policyVault": {
+    "evmAddress": "0x8fd6261b2ceed116dac23dc7af39c4b7db059f68",
+    "contractId": "0.0.11732331",
+    "deployTx": "0x7b3f64486ec33878bb37db0551549028da34e8a9b056730fe401f9ed80103cde",
+    "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.11732331"
+  },
+  "hcsTopic": {
+    "topicId": "0.0.11732235",
+    "hashscanTopicUrl": "https://hashscan.io/testnet/topic/0.0.11732235"
+  },
+  "actors": {
+    "deployer": {
+      "accountId": "0.0.11694773",
+      "evmAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485"
+    },
+    "labA": {
+      "lab": "Anthropic claude-haiku-5-5",
+      "accountId": "0.0.11732224",
+      "evmAddress": "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B"
+    },
+    "labB": {
+      "lab": "OpenAI gpt-5.6-luna",
+      "accountId": "0.0.11732225",
+      "evmAddress": "0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23"
+    },
+    "labC": {
+      "lab": "DeepSeek deepseek-v4.1-flash",
+      "accountId": "0.0.11732228",
+      "evmAddress": "0x355afb488cea771aF7C16c2a009F0F49460f0588"
+    },
+    "underwriter": {
+      "accountId": "0.0.11732230",
+      "evmAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E"
+    },
+    "buyer": {
+      "accountId": "0.0.11732233",
+      "evmAddress": "0x25A6F31c10CBdf18e85f796406b3A93071dbd151"
+    }
+  },
+  "liveProofs": {
+    "policy1_2of3_payout": {
+      "policyId": 1,
+      "bindTx": "0xb8e4c76d1d4bfd8f9e645af684561f82128b70261d7695e0cca513aecb6e8bab",
+      "triggerAccount": {
+        "accountId": "0.0.11732332",
+        "evmAddress": "0x0000000000000000000000000000000000b3056c",
+        "hashscanAccountUrl": "https://hashscan.io/testnet/account/0.0.11732332"
+      },
+      "payoutSchedule": {
+        "scheduleId": "0.0.11732337",
+        "hashscanScheduleUrl": "https://hashscan.io/testnet/schedule/0.0.11732337"
+      },
+      "hip1215ScheduleAddress": "0x0000000000000000000000000000000000b3056F",
+      "labAAttestationTx": "0x632fe366bedd3e1deaead9f7840c3cb686afbe435d15694d9b4c4157d27340f8",
+      "labBAttestationTx": "0x6e7143cac3d441aedf8c918cf65866a526b3ff791c57fed502ebb0c9391a32bd",
+      "labASignTx": "0.0.11694773@1796406842.459847183",
+      "labBSignTx": "0.0.11694773@1796406841.253265440",
+      "finalStatus": 2,
+      "scheduleExecutedTimestamp": "1796406849.567045657",
+      "buyerReceivedHbar": "0.5"
+    },
+    "policy2_hip1215_auto_expiry": {
+      "policyId": 2,
+      "hip1215ScheduleId": "0.0.11732347",
+      "hip1215ScheduleAddress": "0x0000000000000000000000000000000000b3057B",
+      "hashscanHip1215Url": "https://hashscan.io/testnet/schedule/0.0.11732347",
+      "hip1215ExecutedTimestamp": "1796406916.004508440",
+      "fallbackExpiryTx": "0xdea37de316911cfb5c05fb102cf91ec599f770606c63d63f1d44ee138816f10b",
+      "finalStatus": 3
+    },
+    "policy3_flagship_ampleforth_live": {
+      "policyId": 3,
+      "bindTx": "0xcd04b25d1a067caf8c731f99d6a28470bbfde8dae0822b6a24831c914504b20b",
+      "clauseHash": "0x62116e66d6352be2faabb600419d66dd3d8c609916a041a302d270846c4ac389",
+      "triggerAccount": {
+        "accountId": "0.0.11732408",
+        "evmAddress": "0x0000000000000000000000000000000000b305b8",
+        "txId": "0.0.11694773@1796407138.106790093",
+        "hashscanAccountUrl": "https://hashscan.io/testnet/account/0.0.11732408",
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0.0.11694773@1796407138.106790093"
+      },
+      "payoutSchedule": {
+        "scheduleId": "0.0.11732410",
+        "scheduledTransactionId": "0.0.11694773@1796407152.247053556?scheduled",
+        "txId": "0.0.11694773@1796407152.247053556",
+        "hashscanScheduleUrl": "https://hashscan.io/testnet/schedule/0.0.11732410",
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0.0.11694773@1796407152.247053556"
+      },
+      "hip1215ScheduleAddress": "0x0000000000000000000000000000000000b305b9",
+      "hcsPreregistrationSeq": 6,
+      "snapshotProposalId": "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6",
+      "snapshotEndUtc": "2026-12-06T15:58:48.000Z"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "clausecover",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Two-Sided Plain-English Parametric DeFi Protection Market — Hedera PolicyVault + HIP-1215 + Nested Schedule Service + Mainnet/ENSv2 ENS + Uniswap v4 ClauseCoverHook",
+  "scripts": {
+    "dev": "node packages/app/server.mjs",
+    "start": "node packages/app/server.mjs",
+    "test:contracts": "cd contracts && forge test -vv",
+    "deploy:hedera": "node scripts/deploy-hedera.mjs",
+    "deploy:sepolia-hook": "node scripts/deploy-sepolia-hook.mjs",
+    "register:mainnet-ens": "node scripts/register-mainnet-ens.mjs",
+    "verify:e2e": "node scripts/verify-live-e2e.mjs"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "^2.77.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "viem": "^2.31.0",
+    "zod": "^3.24.2"
+  }
+}
