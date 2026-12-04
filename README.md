@@ -74,17 +74,28 @@ sequenceDiagram
 - **Hedera Testnet (`chainId 296`):**
   - `PolicyVault.sol`: [`0.0.11732331`](https://hashscan.io/testnet/contract/0.0.11732331) (`0x8fd6261b2ceed116dac23dc7af39c4b7db059f68`)
   - HCS Audit Ledger: [`0.0.11732235`](https://hashscan.io/testnet/topic/0.0.11732235)
+  - Canonical **ERC-8004 Identity Registry** (`0x8004A818BFB912233c491871b3d84c89A494BD9e`): All 3 AI Underwriter Agents minted on-chain — **Actuary Vault (`#267`)** [`0x731b8d54…`](https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96), **QuantDesk Pricer (`#268`)** [`0x58cda584…`](https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9), **EventDesk Contrarian (`#269`)** [`0x9b3416cd…`](https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3)
+  - Live **SaucerSwap V2** Telemetry Feeds: USDC/DAI Pool [`0.0.2661063`](https://hashscan.io/testnet/contract/0.0.2661063) & WHBAR/SAUCE Pool [`0.0.2661057`](https://hashscan.io/testnet/contract/0.0.2661057) (`slot0()` + `liquidity()` injected live into 3-lab underwriting RFQs)
   - Live Proof #1 (2-of-3 Nested Schedule Payout — `+0.5 HBAR` natively paid by Hedera Consensus): Schedule [`0.0.11732337`](https://hashscan.io/testnet/schedule/0.0.11732337) · Trigger Account [`0.0.11732332`](https://hashscan.io/testnet/account/0.0.11732332)
   - Live Proof #2 (HIP-1215 `0x16b` Auto-Expiry Schedule + Fallback Refund): Schedule [`0.0.11732347`](https://hashscan.io/testnet/schedule/0.0.11732347) · Expiry Settlement Tx [`0xdea37de3…`](https://hashscan.io/testnet/transaction/0xdea37de316911cfb5c05fb102cf91ec599f770606c63d63f1d44ee138816f10b)
   - Live Proof #3 (Pre-Registered Weekend Flagship — Live Ampleforth DAO Dissolution Vote closing Sat Dec 5, 2026): Schedule [`0.0.11732410`](https://hashscan.io/testnet/schedule/0.0.11732410) · Bind Tx [`0xcd04b25d…`](https://hashscan.io/testnet/transaction/0xcd04b25d1a067caf8c731f99d6a28470bbfde8dae0822b6a24831c914504b20b) · HCS Pre-Reg Seq `#6`
 - **Ethereum Sepolia (`chainId 11155111` — Official Uniswap v4):**
   - `ClauseCoverHook.sol` (`CREATE2` flag mask `0x2080`: `BEFORE_INITIALIZE | BEFORE_SWAP`): [`0x100296557f2531Ef1b49bE75755C367326D56080`](https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080)
+  - `ClauseCoverV4Router.sol` (`IUnlockCallback` liquidity & swap router): [`0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de`](https://sepolia.etherscan.io/address/0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de)
   - Official Uniswap v4 `PoolManager`: `0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`
-  - Initialized Dynamic-Fee `USDC / WETH` Pool (`0x800000`): [`0x5185ec56…`](https://sepolia.etherscan.io/tx/0x5185ec56c5b294119272b1ede3d9fbe58b8619c9db3a3f865e558b18357820fb)
-  - Live 2-of-3 EIP-712 Lab Quorum Fee Surge (`0.05% -> 0.30%`): [`0x6df5b995…`](https://sepolia.etherscan.io/tx/0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6)
+  - **Live Dynamic-Fee `beforeSwap` Execution Proofs Across All 3 Regimes (`swapsGuarded = 3`, `surgeSwapsProtected = 2`):**
+    - Add Liquidity Tx: [`0x3aaa074e…`](https://sepolia.etherscan.io/tx/0x3aaa074e657eb75a0936909247032b31b6bdb98305b5e7a3d8a998dfff79b0d5)
+    - Swap #1 (`CALM · 0.05%` / `500 pips`): [`0xa355484e…`](https://sepolia.etherscan.io/tx/0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5)
+    - 2-of-3 EIP-712 Quorum Surge (`CALM → TRIGGERED 1.50%`): [`0xcbf6bd71…`](https://sepolia.etherscan.io/tx/0xcbf6bd71ed02fe2662576967453d51b0fa7fd467fb3d401ea886666799b30eab)
+    - Swap #2 (`TRIGGERED · 1.50%` / `15000 pips` — **30× LVR Surge**): [`0x16c9af6c…`](https://sepolia.etherscan.io/tx/0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d)
+    - Swap #3 (`ELEVATED · 0.30%` / `3000 pips`): [`0xf4bbb8ea…`](https://sepolia.etherscan.io/tx/0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68)
   - Uniswap v4 technical feedback: [`FEEDBACK.md`](FEEDBACK.md)
-- **Ethereum ENS (`clausecover.eth`):**
-  - Live Policy Root & ENSIP-25/26 resolver: [`packages/ens/index.mjs`](packages/ens/index.mjs) · Atomic Mainnet Commit-Reveal registrar: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+- **Ethereum Sepolia Official ENSv2 (`clausecover.eth` + 6 Live Agent Subnames):**
+  - Registered live on Official Sepolia **ENSv2 `ETHRegistrar`** (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`): [`0x4e25ff5d…`](https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf) · Inspect on [`sepolia.app.ens.domains/clausecover.eth`](https://sepolia.app.ens.domains/clausecover.eth)
+  - Dedicated ENSv2 **`UserRegistry` Subregistry** (VerifiableFactory + EAC roles): [`0x8F0D9915e03777d290Be3651F29662A59B9911a8`](https://sepolia.etherscan.io/address/0x8F0D9915e03777d290Be3651F29662A59B9911a8)
+  - Dedicated ENSv2 **`PermissionedResolver`** (14 root records + 42 agent subname records, resolved live via official `UniversalResolver 0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`): [`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`](https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD)
+  - **6 Live On-Chain Agent Subnames:** `actuary.clausecover.eth`, `quant.clausecover.eth`, `contrarian.clausecover.eth`, `tribunal-anthropic.clausecover.eth`, `tribunal-openai.clausecover.eth`, `tribunal-deepseek.clausecover.eth` (manifest: [`deployments/sepolia-ens.json`](deployments/sepolia-ens.json))
+  - Atomic Ethereum Mainnet Commit-Reveal registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
 
 ### Live UI Walkthrough Screenshots (Google Stitch — Swiss Actuarial Paper & Ink)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
@@ -117,7 +128,7 @@ npm run test:contracts
 npm start
 # Open http://localhost:4030
 
-# 3. Run the 10-check live end-to-end verification suite
+# 3. Run the 12-check live end-to-end verification suite
 npm run verify:e2e
 ```
 

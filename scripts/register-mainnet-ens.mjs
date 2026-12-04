@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import dotenv from "dotenv";
 import {
@@ -19,7 +20,8 @@ import {
   buildCanonicalEnsRecords
 } from "../packages/ens/index.mjs";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 const CONTROLLER_ABI = parseAbi([

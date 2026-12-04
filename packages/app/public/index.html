@@ -33,8 +33,8 @@
           <span class="coord-label">HCS TOPIC</span>
           <span class="coord-value tabular-nums" id="hcsIdCode">0.0.11732235</span>
         </a>
-        <a class="coord-cell" id="pillEns" href="https://app.ens.domains/clausecover.eth" target="_blank" rel="noreferrer">
-          <span class="coord-label">ENS ROOT</span>
+        <a class="coord-cell" id="pillEns" href="https://sepolia.app.ens.domains/clausecover.eth" target="_blank" rel="noreferrer">
+          <span class="coord-label">ENSv2 ROOT</span>
           <span class="coord-value" id="ensNameCode">clausecover.eth</span>
         </a>
         <a class="coord-cell coord-cell-tint" id="pillV4" href="https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080" target="_blank" rel="noreferrer">
@@ -218,10 +218,10 @@
             </div>
 
             <div class="tribunal-actions">
-              <button id="btnEvaluateClaim" class="btn btn-primary btn-full" type="button">Run 3-Lab Tribunal &amp; Publish to HCS</button>
+              <button id="btnEvaluateClaim" class="btn btn-primary btn-full" type="button">Run 3-Lab Adversarial Claims Tribunal</button>
               <label class="check-row">
                 <input type="checkbox" id="chkExecutePayout" />
-                <span>Execute live Hedera 2-of-3 <code>ScheduleSign</code> payout if bound session policy triggers</span>
+                <span>Execute live Hedera 2-of-3 on-chain attestation &amp; payout if bound session policy triggers</span>
               </label>
             </div>
             <div id="tribunalStatus" class="status-line"></div>
@@ -328,7 +328,7 @@
                 <strong class="trio-val text-emerald tabular-nums" id="v4FeeVal">—</strong>
               </div>
               <div class="trio-cell">
-                <span class="micro-label">BOUND HCS SEQ</span>
+                <span class="micro-label">SWAPS GUARDED (v4)</span>
                 <strong class="trio-val tabular-nums" id="v4HcsSeqVal">—</strong>
               </div>
             </div>
@@ -336,12 +336,13 @@
             <div class="kv-ledger" id="v4MetaList"></div>
 
             <div class="field-group">
-              <span class="micro-label">EXECUTE LIVE 2-OF-3 EIP-712 QUORUM TRANSITION ON SEPOLIA</span>
+              <span class="micro-label">EXECUTE LIVE 2-OF-3 EIP-712 QUORUM TRANSITION OR SWAP ON SEPOLIA</span>
               <div class="action-grid-3">
                 <button class="btn btn-outline v4-action" data-state="0" type="button">Sign CALM (0.05%)</button>
                 <button class="btn btn-ochre v4-action" data-state="1" type="button">Sign ELEVATED (0.30%)</button>
                 <button class="btn btn-vermilion v4-action" data-state="2" type="button">Sign TRIGGERED (1.50%)</button>
               </div>
+              <button id="btnV4LiveSwap" class="btn btn-primary btn-full" type="button">Execute Live Sepolia Swap via PoolManager (Test beforeSwap Fee)</button>
             </div>
             <div id="v4ActionStatus" class="status-line"></div>
           </div>
@@ -379,7 +380,11 @@
             <p class="folio-desc">
               Underwriting agents and Claims Tribunal models resolve the binding plain-English clause, allowlisted primary source domains, and tribunal public keys directly from Ethereum ENS — preventing centralized backend tampering.
             </p>
-            <div id="ensRecordsBox" class="kv-ledger">Loading Ethereum Mainnet ENS resolution…</div>
+            <div id="ensRecordsBox" class="kv-ledger">Loading live Ethereum ENSv2 resolution…</div>
+            <div class="field-group">
+              <span class="micro-label">LIVE ENSv2 AGENT SUBNAME DIRECTORY (UNIVERSAL RESOLVER)</span>
+              <div id="ensSubnamesBox" class="kv-ledger">Resolving 6 on-chain ENSv2 agent subnames…</div>
+            </div>
           </div>
         </div>
 

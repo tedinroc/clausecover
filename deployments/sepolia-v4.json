@@ -10,6 +10,51 @@
     "etherscanUrl": "https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080"
   },
   "v4Pool": {
+    "pairLabel": "ccUSD / ccETH (Liquid v4 Proof Pool)",
+    "poolId": "0xcbe9632d2e50d361f08685ca0693d24a3cf77b74d9a5e837f9e8b809d2405f6f",
+    "poolKey": {
+      "currency0": "0xcee6929b9744ca56544d49e7700605934db1f9f8",
+      "currency1": "0xf18a162571ae511bf98b04ed1c05c22f6b54ab0c",
+      "fee": 8388608,
+      "tickSpacing": 60,
+      "hooks": "0x100296557f2531Ef1b49bE75755C367326D56080"
+    },
+    "initTx": "0x3ce2f9bfec559fb2d0f59e762f7515cbda58bd2fff8e84953bb76f815414470b",
+    "bindClauseTx": "0x152a4457b682b39a77a257c41802d9a20674e1bfcd7bead1c9e177000151ca8e",
+    "addLiquidityTx": "0x3aaa074e657eb75a0936909247032b31b6bdb98305b5e7a3d8a998dfff79b0d5",
+    "quorumTriggeredTx": "0xcbf6bd71ed02fe2662576967453d51b0fa7fd467fb3d401ea886666799b30eab",
+    "quorumElevationTx": "0x94bafb30e5d9ca9d581e0529111f6b8f1d4c7086038db305225daef25f16b324",
+    "activeFeePips": 3000,
+    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x94bafb30e5d9ca9d581e0529111f6b8f1d4c7086038db305225daef25f16b324",
+    "liveSwaps": {
+      "calm_500pips": {
+        "txHash": "0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5",
+        "feePips": 500,
+        "feePct": "0.05%",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5"
+      },
+      "triggered_15000pips": {
+        "txHash": "0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d",
+        "feePips": 15000,
+        "feePct": "1.50%",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d"
+      },
+      "elevated_3000pips": {
+        "txHash": "0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68",
+        "feePips": 3000,
+        "feePct": "0.30%",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68"
+      }
+    },
+    "swapsGuarded": 3,
+    "surgeSwapsProtected": 2
+  },
+  "router": {
+    "address": "0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de",
+    "deployTx": "0x96db4ca0cf1f804bc3cdc74946df92886848db27cbdc4b6086c65427903a9259",
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de"
+  },
+  "legacyUsdcWethPool": {
     "poolId": "0x02e22ab9d8778603f74d9f9b7085a712248d79d9521ed9e87f61e2eb87edeb4a",
     "poolKey": {
       "currency0": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",

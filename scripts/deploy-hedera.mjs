@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { parseEther, formatEther, keccak256, toBytes } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -25,7 +26,8 @@ import {
   FLAGSHIP_AMPLEFORTH_PROPOSAL_ID
 } from "../packages/core/index.mjs";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 function sleep(ms) {

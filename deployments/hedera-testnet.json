@@ -95,5 +95,61 @@
       "snapshotProposalId": "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6",
       "snapshotEndUtc": "2026-12-06T15:58:48.000Z"
     }
+  },
+  "erc8004": {
+    "registryAddress": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+    "hashscanRegistryUrl": "https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e",
+    "agents": [
+      {
+        "deskId": "actuary",
+        "name": "Actuary Vault",
+        "ensName": "actuary.clausecover.eth",
+        "model": "Anthropic claude-haiku-5-5",
+        "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
+        "agentId": 267,
+        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=actuary.clausecover.eth&network=sepolia",
+        "txHash": "0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96",
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96"
+      },
+      {
+        "deskId": "quant",
+        "name": "QuantDesk Pricer",
+        "ensName": "quant.clausecover.eth",
+        "model": "OpenAI gpt-5.6-luna",
+        "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
+        "agentId": 268,
+        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=quant.clausecover.eth&network=sepolia",
+        "txHash": "0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9",
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9"
+      },
+      {
+        "deskId": "contrarian",
+        "name": "EventDesk Contrarian",
+        "ensName": "contrarian.clausecover.eth",
+        "model": "DeepSeek deepseek-v4.1-flash",
+        "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
+        "agentId": 269,
+        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=contrarian.clausecover.eth&network=sepolia",
+        "txHash": "0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3",
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3"
+      }
+    ]
+  },
+  "saucerSwapV2": {
+    "routerContractId": "0.0.1414040",
+    "pools": {
+      "usdcDai": {
+        "poolId": "0.0.2661063",
+        "evmAddress": "0xb431866114b634f611774ec0d094bf11cb91c7e4",
+        "feePips": 500,
+        "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.2661063"
+      },
+      "whbarSauce": {
+        "poolId": "0.0.2661057",
+        "evmAddress": "0x37814edc1ae88cf27c0c346648721fb04e7e0ae7",
+        "feePips": 3000,
+        "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.2661057"
+      }
+    }
   }
 }

@@ -791,7 +791,8 @@ code { font-family: var(--mono); font-size: 0.88em; }
   word-break: normal;
   line-height: 1.5;
 }
-#ensRecordsBox .kv-val {
+#ensRecordsBox .kv-val,
+#ensSubnamesBox .kv-val {
   text-align: left;
 }
 .kv-val-prose {

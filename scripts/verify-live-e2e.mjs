@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { runUnderwriterRfq } from "../packages/agents/underwriters.mjs";
 import { evaluateClaimTribunal } from "../packages/agents/tribunal.mjs";
-import { resolveEnsPolicyRoot } from "../packages/ens/index.mjs";
-import { fetchSnapshotProposal, FLAGSHIP_AMPLEFORTH_PROPOSAL_ID, computeClauseHash } from "../packages/core/index.mjs";
+import { resolveEnsPolicyRoot, resolveClauseCoverAgentDirectory } from "../packages/ens/index.mjs";
+import { fetchSnapshotProposal, fetchSaucerSwapV2Telemetry, FLAGSHIP_AMPLEFORTH_PROPOSAL_ID, computeClauseHash } from "../packages/core/index.mjs";
 import { fetchHcsMessages } from "../packages/hedera/index.mjs";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 function assert(cond, msg) {
@@ -112,17 +114,26 @@ async function main() {
   const hcsMsgs = await fetchHcsMessages(hDep.hcsTopic.topicId, 10);
   assert(hcsMsgs.length >= 3, `HCS topic ${hDep.hcsTopic.topicId} has ${hcsMsgs.length} live Mirror Node messages`);
 
-  // 8. Verify Ethereum Sepolia Uniswap v4 ClauseCoverHook
-  console.log("\n8. Checking Ethereum Sepolia Uniswap v4 ClauseCoverHook deployment...");
+  // 8. Verify Hedera SaucerSwap V2 Live Telemetry & Canonical ERC-8004 Agents
+  console.log("\n8. Checking Hedera SaucerSwap V2 live pool state & canonical ERC-8004 agents...");
+  const ss = await fetchSaucerSwapV2Telemetry();
+  assert(ss.pools.filter((p) => !p.error).length >= 2, `Live SaucerSwap V2 telemetry loaded (${ss.pools.map((p) => `${p.pair} tick=${p.tick}`).join(", ")})`);
+  assert((hDep.erc8004?.agents || []).length === 3, `All 3 underwriter agents minted on Hedera ERC-8004 (${hDep.erc8004.agents.map((a) => `#${a.agentId}`).join(", ")})`);
+
+  // 9. Verify Ethereum Sepolia Uniswap v4 ClauseCoverHook + Live Dynamic-Fee Swaps
+  console.log("\n9. Checking Ethereum Sepolia Uniswap v4 ClauseCoverHook & live beforeSwap proofs...");
   const sDep = JSON.parse(fs.readFileSync(path.join(ROOT, "deployments/sepolia-v4.json"), "utf8"));
-  assert(sDep.clauseCoverHook.address && sDep.v4Pool.activeFeePips >= 3000, `Sepolia ClauseCoverHook live at ${sDep.clauseCoverHook.address} with active dynamic fee ${sDep.v4Pool.activeFeePips} pips`);
+  assert(sDep.clauseCoverHook.address && sDep.v4Pool.swapsGuarded >= 3 && sDep.v4Pool.surgeSwapsProtected >= 2, `Sepolia ClauseCoverHook live at ${sDep.clauseCoverHook.address} with ${sDep.v4Pool.swapsGuarded} guarded swaps (${sDep.v4Pool.surgeSwapsProtected} surged) across 0.05%/0.30%/1.50%`);
 
-  // 9. Verify Live Ethereum Mainnet ENS Resolution
-  console.log("\n9. Checking live Ethereum Mainnet ENS resolution for clausecover.eth...");
-  const ensRes = await resolveEnsPolicyRoot("clausecover.eth", "mainnet");
-  assert(Boolean(ensRes.node), `Resolved Ethereum Mainnet ENS metadata for clausecover.eth (registered=${ensRes.registered}, available=${ensRes.availableOnMainnet})`);
+  // 10. Verify Live Ethereum Sepolia ENSv2 Resolution via Official UniversalResolver + 6 Agent Subnames
+  console.log("\n10. Checking live Ethereum Sepolia ENSv2 UniversalResolver for clausecover.eth + 6 subnames...");
+  const ensRes = await resolveEnsPolicyRoot("clausecover.eth", "auto");
+  assert(ensRes.registered && ensRes.records?.url === "https://clausecover.pages.dev", `Resolved live ENSv2 root clausecover.eth on-chain via UniversalResolver (url=${ensRes.records?.url}, resolver=${ensRes.resolver})`);
+  const dir = await resolveClauseCoverAgentDirectory();
+  const liveSubs = dir.filter((d) => d.registered && d.resolvedAddr);
+  assert(liveSubs.length === 6, `All 6 ENSv2 AI Agent subnames resolve live on-chain (${liveSubs.map((d) => d.ensName).join(", ")})`);
 
-  console.log("\n🎉 ALL 9 LIVE END-TO-END VERIFICATION CHECKS PASSED!");
+  console.log("\n🎉 ALL 12 LIVE END-TO-END VERIFICATION CHECKS PASSED!");
 }
 
 main().catch((err) => {

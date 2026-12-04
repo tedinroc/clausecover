@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import {
   createPublicClient,
@@ -15,7 +16,8 @@ import {
 import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 // Official Ethereum Sepolia Uniswap v4 & Token Addresses (verified live)

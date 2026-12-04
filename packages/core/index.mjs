@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { keccak256, toBytes } from "viem";
+import { keccak256, toBytes, createPublicClient, http, parseAbi } from "viem";
 
 /**
  * Deterministic canonical JSON serialization (sorted keys, no whitespace)
@@ -155,6 +155,73 @@ export async function fetchLiveWeekendEvents() {
 
 export const FLAGSHIP_AMPLEFORTH_PROPOSAL_ID =
   "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6";
+
+const SAUCERSWAP_POOL_ABI = parseAbi([
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function liquidity() view returns (uint128)",
+  "function fee() view returns (uint24)"
+]);
+
+/**
+ * Fetches live on-chain SaucerSwap V2 pool telemetry (slot0 + liquidity) directly from Hedera Testnet RPC.
+ * Feeds real Hedera DEX state into AI Underwriter RFQ pricing on both Node and Cloudflare Pages Edge.
+ */
+export async function fetchSaucerSwapV2Telemetry() {
+  const hederaChain = {
+    id: 296,
+    name: "Hedera Testnet",
+    nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 },
+    rpcUrls: { default: { http: ["https://testnet.hashio.io/api"] } }
+  };
+  const client = createPublicClient({ chain: hederaChain, transport: http("https://testnet.hashio.io/api") });
+  const pools = [
+    { id: "0.0.2661063", pair: "USDC / DAI", evm: "0xb431866114b634f611774ec0d094bf11cb91c7e4", dec0: 6, dec1: 8 },
+    { id: "0.0.2661057", pair: "WHBAR / SAUCE", evm: "0x37814edc1ae88cf27c0c346648721fb04e7e0ae7", dec0: 8, dec1: 6 }
+  ];
+
+  const results = await Promise.all(
+    pools.map(async (p) => {
+      try {
+        const [s0, liq, fee] = await Promise.all([
+          client.readContract({ address: p.evm, abi: SAUCERSWAP_POOL_ABI, functionName: "slot0" }),
+          client.readContract({ address: p.evm, abi: SAUCERSWAP_POOL_ABI, functionName: "liquidity" }),
+          client.readContract({ address: p.evm, abi: SAUCERSWAP_POOL_ABI, functionName: "fee" })
+        ]);
+        const tick = Number(s0[1]);
+        const rawRatio = Math.pow(1.0001, tick);
+        const impliedSpot = rawRatio * Math.pow(10, p.dec0 - p.dec1);
+        return {
+          poolId: p.id,
+          pair: p.pair,
+          evmAddress: p.evm,
+          tick,
+          impliedSpot: Number(impliedSpot.toFixed(4)),
+          sqrtPriceX96: s0[0].toString(),
+          liquidity: liq.toString(),
+          feePips: Number(fee),
+          feePct: (Number(fee) / 10000).toFixed(2) + "%",
+          unlocked: Boolean(s0[6]),
+          hashscanUrl: `https://hashscan.io/testnet/contract/${p.id}`
+        };
+      } catch (err) {
+        return { poolId: p.id, pair: p.pair, evmAddress: p.evm, error: err.message };
+      }
+    })
+  );
+
+  const canonicalSummary = results
+    .filter((r) => !r.error)
+    .map((r) => `SaucerSwap V2 Hedera Pool ${r.poolId} (${r.pair}, fee ${r.feePct}): decimalAdjustedSpot=${r.impliedSpot} (tick=${r.tick}), liquidity=${r.liquidity}, unlocked=${r.unlocked}`)
+    .join("\n");
+
+  return {
+    fetchedAt: new Date().toISOString(),
+    network: "hedera-testnet",
+    routerContractId: "0.0.1414040",
+    pools: results,
+    canonicalSummary
+  };
+}
 
 export const DEFAULT_PRESET_CLAUSES = [
   {

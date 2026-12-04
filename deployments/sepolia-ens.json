@@ -1,0 +1,104 @@
+{
+  "registeredAt": "2026-12-04T19:32:03.515Z",
+  "network": "ethereum-sepolia-ensv2",
+  "chainId": 11155111,
+  "ensName": "clausecover.eth",
+  "node": "0x034c304406d11e1aba54da17aa3340a5c36de21452ab8ee422d626d0bc8315b7",
+  "owner": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
+  "ensv2Contracts": {
+    "ethRegistrar": "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3",
+    "ethRegistry": "0xD4eBcbBdF463C9c45784603Db0dDD499BC44A8B4",
+    "verifiableFactory": "0xDa70306C98E97eCe36F997a21368e53298572991",
+    "universalResolver": "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe",
+    "subregistry": "0x8F0D9915e03777d290Be3651F29662A59B9911a8",
+    "permissionedResolver": "0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD"
+  },
+  "subregTx": "0x8e41858c121bcbdaa589a489101a088555cca12d9a960f8358ce3847a7038e74",
+  "resolverTx": "0x30e02f434e9451d1fd7c5b43b4c36b95758ee50bec56759d60e240d9d02d93ff",
+  "commitTx": "0xe4e1a00c687b62d8459aa61b4ef2bab82b1eb57d420fe5cd8e96d8cf0f9ca8f9",
+  "registerTx": "0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf",
+  "rootRecordsTx": "0x92b8b1b5219767b4a5ea7e4b9db9ddde833b67e671562639bc31ca67eed0ca61",
+  "subRecordsTx": "0x6b670bf3023d52d446b00a0ca50947cc7602c29452ffdd1b653386080492cab7",
+  "etherscanRegisterUrl": "https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf",
+  "etherscanSubregUrl": "https://sepolia.etherscan.io/address/0x8F0D9915e03777d290Be3651F29662A59B9911a8",
+  "etherscanResolverUrl": "https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD",
+  "appEnsUrl": "https://sepolia.app.ens.domains/clausecover.eth",
+  "universalResolverVerified": {
+    "url": "https://clausecover.pages.dev",
+    "actuaryAddr": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E"
+  },
+  "subnames": [
+    {
+      "name": "actuary.clausecover.eth",
+      "node": "0x8413cb2d40b67761f8827b241bbe5ae843d466b8c55dfeb4df7f99f3c65e0d45",
+      "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
+      "role": "underwriter",
+      "model": "anthropic/claude-haiku-5-5",
+      "hederaAccount": "0.0.11732230",
+      "erc8004AgentId": 267,
+      "subnodeTx": "0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
+      "appEnsUrl": "https://sepolia.app.ens.domains/actuary.clausecover.eth"
+    },
+    {
+      "name": "quant.clausecover.eth",
+      "node": "0x6dcce5950e4c4c7365b551f1e386ee085db951fa41be40df592efd3e879ec1be",
+      "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
+      "role": "underwriter",
+      "model": "openai/gpt-5.6-luna",
+      "hederaAccount": "0.0.11732230",
+      "erc8004AgentId": 268,
+      "subnodeTx": "0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
+      "appEnsUrl": "https://sepolia.app.ens.domains/quant.clausecover.eth"
+    },
+    {
+      "name": "contrarian.clausecover.eth",
+      "node": "0xa8b22e27bad17678db1b071fa17dc49e250ead396d306c823700c68e9c98ee13",
+      "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
+      "role": "underwriter",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "hederaAccount": "0.0.11732230",
+      "erc8004AgentId": 269,
+      "subnodeTx": "0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
+      "appEnsUrl": "https://sepolia.app.ens.domains/contrarian.clausecover.eth"
+    },
+    {
+      "name": "tribunal-anthropic.clausecover.eth",
+      "node": "0x48bafcab416b55aa5e4b7584323275bc5498df51a01bf0b3499f10b0e964fd47",
+      "resolvedAddress": "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+      "role": "tribunal-verifier",
+      "model": "anthropic/claude-haiku-5-5",
+      "hederaAccount": "0.0.11732224",
+      "erc8004AgentId": null,
+      "subnodeTx": "0x9acbc72b3dd8b3b8676ba78da9406836e85c01cc8be04732d725b78bd55b4189",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x9acbc72b3dd8b3b8676ba78da9406836e85c01cc8be04732d725b78bd55b4189",
+      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-anthropic.clausecover.eth"
+    },
+    {
+      "name": "tribunal-openai.clausecover.eth",
+      "node": "0xd003b663fdc06056c777e12c060ce34a3af4bfac8389c348fe94d26fccd557c9",
+      "resolvedAddress": "0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23",
+      "role": "tribunal-verifier",
+      "model": "openai/gpt-5.6-luna",
+      "hederaAccount": "0.0.11732225",
+      "erc8004AgentId": null,
+      "subnodeTx": "0xc71fae04e11cb0caff611c24337e9f7c071e0d7bbb18507c2bf1514b23b43464",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xc71fae04e11cb0caff611c24337e9f7c071e0d7bbb18507c2bf1514b23b43464",
+      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-openai.clausecover.eth"
+    },
+    {
+      "name": "tribunal-deepseek.clausecover.eth",
+      "node": "0xf175aa89a6d63fed7decda044ac4b46289ae0902a392bdb7fcdbeeb4a46da9b7",
+      "resolvedAddress": "0x355afb488cea771aF7C16c2a009F0F49460f0588",
+      "role": "tribunal-verifier",
+      "model": "deepseek/deepseek-v4.1-flash",
+      "hederaAccount": "0.0.11732228",
+      "erc8004AgentId": null,
+      "subnodeTx": "0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
+      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-deepseek.clausecover.eth"
+    }
+  ]
+}

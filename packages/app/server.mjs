@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import express from "express";
 import dotenv from "dotenv";
 import { parseEther, formatEther, createPublicClient, createWalletClient, http, keccak256 } from "viem";
@@ -10,6 +11,7 @@ import {
   computeClauseHash,
   fetchSnapshotProposal,
   fetchLiveWeekendEvents,
+  fetchSaucerSwapV2Telemetry,
   DEFAULT_PRESET_CLAUSES,
   FLAGSHIP_AMPLEFORTH_PROPOSAL_ID
 } from "../core/index.mjs";
@@ -29,9 +31,14 @@ import {
 } from "../hedera/index.mjs";
 import { runUnderwriterRfq, UNDERWRITER_DESKS } from "../agents/underwriters.mjs";
 import { evaluateClaimTribunal, TRIBUNAL_LABS } from "../agents/tribunal.mjs";
-import { resolveEnsPolicyRoot, buildCanonicalEnsRecords } from "../ens/index.mjs";
+import {
+  resolveEnsPolicyRoot,
+  resolveClauseCoverAgentDirectory,
+  buildCanonicalEnsRecords
+} from "../ens/index.mjs";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "../..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 const PORT = Number(process.env.PORT || 4030);
@@ -89,6 +96,7 @@ app.get("/api/status", async (_req, res) => {
   try {
     const hederaDep = loadJsonSafe("deployments/hedera-testnet.json");
     const sepoliaDep = loadJsonSafe("deployments/sepolia-v4.json");
+    const sepoliaEnsDep = loadJsonSafe("deployments/sepolia-ens.json");
     const mainnetEnsDep = loadJsonSafe("deployments/mainnet-ens.json");
 
     let vaultSummary = null;
@@ -149,21 +157,24 @@ app.get("/api/status", async (_req, res) => {
           })
         ]);
         const states = ["CALM", "ELEVATED", "TRIGGERED"];
-        hookSummary = {
-          address: sepoliaDep.clauseCoverHook.address,
-          poolId: sepoliaDep.v4Pool.poolId,
-          activeFeePips: Number(activeFee),
-          activeFeePct: (Number(activeFee) / 10000).toFixed(2) + "%",
-          state: states[Number(shield.state)] || "CALM",
-          clauseHash: shield.clauseHash,
-          ensPolicyName: shield.ensPolicyName,
-          lastHcsSequence: Number(shield.lastHcsSequence),
-          nonce: Number(shield.nonce),
-          swapsGuarded: Number(shield.swapsGuarded),
-          surgeSwapsProtected: Number(shield.surgeSwapsProtected),
-          etherscanUrl: sepoliaDep.clauseCoverHook.etherscanUrl,
-          etherscanSurgeTxUrl: sepoliaDep.v4Pool.etherscanSurgeTxUrl
-        };
+          hookSummary = {
+            address: sepoliaDep.clauseCoverHook.address,
+            routerAddress: sepoliaDep.router?.address || null,
+            pairLabel: sepoliaDep.v4Pool.pairLabel || "ccUSD / ccETH",
+            poolId: sepoliaDep.v4Pool.poolId,
+            activeFeePips: Number(activeFee),
+            activeFeePct: (Number(activeFee) / 10000).toFixed(2) + "%",
+            state: states[Number(shield.state)] || "CALM",
+            clauseHash: shield.clauseHash,
+            ensPolicyName: shield.ensPolicyName,
+            lastHcsSequence: Number(shield.lastHcsSequence),
+            nonce: Number(shield.nonce),
+            swapsGuarded: Number(shield.swapsGuarded),
+            surgeSwapsProtected: Number(shield.surgeSwapsProtected),
+            etherscanUrl: sepoliaDep.clauseCoverHook.etherscanUrl,
+            etherscanSurgeTxUrl: sepoliaDep.v4Pool.etherscanSurgeTxUrl,
+            liveSwaps: sepoliaDep.v4Pool.liveSwaps || null
+          };
       } catch (e) {
         hookSummary = { error: e.message };
       }
@@ -178,6 +189,7 @@ app.get("/api/status", async (_req, res) => {
       tribunalLabs: TRIBUNAL_LABS,
       hedera: hederaDep,
       sepoliaV4: sepoliaDep,
+      sepoliaEns: sepoliaEnsDep,
       mainnetEns: mainnetEnsDep,
       vaultLive: vaultSummary,
       hookLive: hookSummary,
@@ -188,14 +200,15 @@ app.get("/api/status", async (_req, res) => {
   }
 });
 
-// ==================== API: LIVE WEEKEND SNAPSHOT EVENTS ====================
+// ==================== API: LIVE WEEKEND SNAPSHOT EVENTS & SAUCERSWAP V2 ====================
 app.get("/api/events/live", async (_req, res) => {
   try {
-    const [flagship, weekendProposals] = await Promise.all([
+    const [flagship, weekendProposals, saucerSwapV2] = await Promise.all([
       fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID).catch(() => null),
-      fetchLiveWeekendEvents()
+      fetchLiveWeekendEvents(),
+      fetchSaucerSwapV2Telemetry().catch(() => null)
     ]);
-    res.json({ ok: true, flagship, weekendProposals });
+    res.json({ ok: true, flagship, weekendProposals, saucerSwapV2 });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -211,13 +224,18 @@ app.post("/api/rfq", async (req, res) => {
     const safePayout = Math.min(5.0, Math.max(0.1, Number(payoutHbar) || 1.0));
     const safeDuration = Math.min(7 * 86400, Math.max(60, Number(durationSec) || 86400));
 
-    let liveContextText = "";
+    const telemetryChunks = [];
     if (snapshotProposalId) {
       try {
         const snap = await fetchSnapshotProposal(snapshotProposalId);
-        liveContextText = snap.canonicalText;
+        telemetryChunks.push(snap.canonicalText);
       } catch {}
     }
+    try {
+      const ss = await fetchSaucerSwapV2Telemetry();
+      if (ss?.canonicalSummary) telemetryChunks.push(ss.canonicalSummary);
+    } catch {}
+    const liveContextText = telemetryChunks.join("\n\n");
 
     const rfq = await runUnderwriterRfq({
       clauseText: String(clauseText).trim(),
@@ -566,19 +584,70 @@ app.post("/api/v4/surge", async (req, res) => {
 });
 
 // ==================== API: LIVE ENS & HCS EXPLORER ====================
+app.post("/api/v4/swap", async (req, res) => {
+  try {
+    if (!allowOnchainWrite()) return res.status(429).json({ ok: false, error: "Rate limit reached." });
+    const sepoliaDep = loadJsonSafe("deployments/sepolia-v4.json");
+    if (!sepoliaDep?.router?.address) return res.status(503).json({ ok: false, error: "Sepolia v4 router not deployed" });
+    const routerArt = loadJsonSafe("contracts/out/ClauseCoverV4Router.sol/ClauseCoverV4Router.json");
+    const hookAbi = loadHookAbi();
+    const pk = process.env.DEPLOYER_PRIVATE_KEY;
+    const deployer = privateKeyToAccount(pk.startsWith("0x") ? pk : `0x${pk}`);
+    const transport = http("https://ethereum-sepolia-rpc.publicnode.com");
+    const publicClient = createPublicClient({ chain: sepolia, transport });
+    const walletClient = createWalletClient({ account: deployer, chain: sepolia, transport });
+    const zeroForOne = req.body?.zeroForOne !== false;
+    const swapTx = await walletClient.writeContract({
+      address: sepoliaDep.router.address,
+      abi: routerArt.abi,
+      functionName: "swap",
+      args: [
+        sepoliaDep.v4Pool.poolKey,
+        {
+          zeroForOne,
+          amountSpecified: -parseEther("2"),
+          sqrtPriceLimitX96: zeroForOne ? 4295128740n : 1461446703485210103287273052203988822378723970341n
+        }
+      ]
+    });
+    await publicClient.waitForTransactionReceipt({ hash: swapTx });
+    const [activeFee, shield] = await Promise.all([
+      publicClient.readContract({ address: sepoliaDep.clauseCoverHook.address, abi: hookAbi, functionName: "getActiveFee", args: [sepoliaDep.v4Pool.poolId] }),
+      publicClient.readContract({ address: sepoliaDep.clauseCoverHook.address, abi: hookAbi, functionName: "getPoolShield", args: [sepoliaDep.v4Pool.poolId] })
+    ]);
+    const states = ["CALM", "ELEVATED", "TRIGGERED"];
+    res.json({
+      ok: true,
+      txHash: swapTx,
+      etherscanUrl: `https://sepolia.etherscan.io/tx/${swapTx}`,
+      state: states[Number(shield.state)] || "CALM",
+      appliedFeePips: Number(activeFee),
+      appliedFeePct: (Number(activeFee) / 10000).toFixed(2) + "%",
+      swapsGuarded: Number(shield.swapsGuarded),
+      surgeSwapsProtected: Number(shield.surgeSwapsProtected)
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.get("/api/ens/resolve", async (req, res) => {
   try {
     const name = String(req.query.name || process.env.MAINNET_ENS_NAME || "clausecover.eth");
-    const network = String(req.query.network || "mainnet");
-    const resolved = await resolveEnsPolicyRoot(name, network);
+    const network = String(req.query.network || "auto");
+    const [resolved, agentDirectory] = await Promise.all([
+      resolveEnsPolicyRoot(name, network),
+      name === "clausecover.eth" ? resolveClauseCoverAgentDirectory().catch(() => []) : Promise.resolve([])
+    ]);
     const hederaDep = loadJsonSafe("deployments/hedera-testnet.json");
     const sepoliaDep = loadJsonSafe("deployments/sepolia-v4.json");
+    const sepoliaEnsDep = loadJsonSafe("deployments/sepolia-ens.json");
     const canonicalRecords = buildCanonicalEnsRecords({
       hederaDeployment: hederaDep,
       sepoliaDeployment: sepoliaDep,
       appUrl: process.env.PUBLIC_APP_URL || `http://localhost:${PORT}`
     });
-    res.json({ ok: true, resolved, canonicalRecords });
+    res.json({ ok: true, resolved, agentDirectory, sepoliaEnsManifest: sepoliaEnsDep, canonicalRecords });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }

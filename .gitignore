@@ -10,5 +10,6 @@ cache/
 broadcast/**/dry-run/
 *.log
 .DS_Store
+.wrangler/
 contracts/out/
 contracts/cache/

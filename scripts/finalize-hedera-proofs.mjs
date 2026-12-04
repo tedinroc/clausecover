@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { parseEther, formatEther } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import * as hedera from "../packages/hedera/index.mjs";
 import * as core from "../packages/core/index.mjs";
 
-const ROOT = "/Users/jiachen/.gemini/antigravity/scratch/clausecover";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 async function main() {
