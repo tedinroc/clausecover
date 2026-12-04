@@ -4,7 +4,8 @@
 
 **A Two-Sided Plain-English Parametric DeFi Protection Market.**
 
-🌐 **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.tedinroc-alpha-node.workers.dev
+🌐 **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.tedinroc-alpha-node.workers.dev  
+🎨 **Interface Design System:** Crafted with **Google Stitch** ([`DESIGN.md`](DESIGN.md), Swiss Actuarial Paper & Ink — `Geist` + `JetBrains Mono`, warm archival paper `#FBF9F4`, Lloyd's Forest Emerald `#004331`, hairline `1px` architectural grids, zero dark-mode neon gradients).
 
 Write any verifiable plain-English DeFi, DAO governance, exploit, or stablecoin depeg risk clause anchored on **Ethereum ENS (`clausecover.eth`)**. Three competing frontier-lab AI underwriter agents (**Anthropic**, **OpenAI**, **DeepSeek**) price the clause live against on-chain/governance telemetry and lock 100% payout collateral into a **Hedera `PolicyVault`**. Payouts require **2-of-3 independent frontier-lab verbatim-cited consensus** on a pre-signed nested Hedera Schedule (`KeyList(2-of-2: [Underwriter, Threshold(2-of-3)])`) — and the same 2-of-3 EIP-712 quorum simultaneously surges **Uniswap v4 `ClauseCoverHook`** dynamic swap fees (`0.05% -> 1.50%`) to shield LPs from event-driven toxic flow (LVR). If no event occurs, **Hedera HIP-1215 (`0x16b`)** expires the policy and refunds collateral automatically.
 
@@ -85,7 +86,7 @@ sequenceDiagram
 - **Ethereum ENS (`clausecover.eth`):**
   - Live Policy Root & ENSIP-25/26 resolver: [`packages/ens/index.mjs`](packages/ens/index.mjs) · Atomic Mainnet Commit-Reveal registrar: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
 
-### Live UI Walkthrough Screenshots
+### Live UI Walkthrough Screenshots (Google Stitch — Swiss Actuarial Paper & Ink)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
 | :---: | :---: |
 | ![Market Desk](docs/media/01-market-desk-rfq.png) | ![Tribunal](docs/media/02-tribunal-injection-blocked.png) |
@@ -116,7 +117,7 @@ npm run test:contracts
 npm start
 # Open http://localhost:4030
 
-# 3. Run the 9-check live end-to-end verification suite
+# 3. Run the 10-check live end-to-end verification suite
 npm run verify:e2e
 ```
 

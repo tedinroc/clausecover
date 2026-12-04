@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+
+<html lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>ClauseCover — Institutional Parametric DeFi Clearing Desk</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "error": "#ba1a1a",
+            "surface": "#fbf9f4",
+            "on-tertiary-fixed-variant": "#71352f",
+            "surface-container-highest": "#e4e2dd",
+            "on-error-container": "#93000a",
+            "inverse-primary": "#8fd5b8",
+            "secondary-fixed-dim": "#b1cdbf",
+            "tertiary-fixed": "#ffdad5",
+            "inverse-on-surface": "#f2f1ec",
+            "tertiary-container": "#7d3f38",
+            "error-container": "#ffdad6",
+            "primary": "#004331",
+            "on-primary-container": "#8dd2b6",
+            "on-primary": "#ffffff",
+            "surface-variant": "#e4e2dd",
+            "on-secondary-fixed": "#062017",
+            "secondary-container": "#cae6d8",
+            "primary-fixed": "#abf1d4",
+            "surface-container": "#f0eee9",
+            "inverse-surface": "#30312e",
+            "on-primary-fixed": "#002116",
+            "outline-variant": "#bfc9c2",
+            "secondary": "#4a6459",
+            "on-background": "#1b1c19",
+            "on-surface-variant": "#3f4944",
+            "surface-container-low": "#f5f3ee",
+            "tertiary-fixed-dim": "#ffb4aa",
+            "surface-container-lowest": "#ffffff",
+            "on-secondary-fixed-variant": "#334c42",
+            "on-tertiary": "#ffffff",
+            "on-error": "#ffffff",
+            "on-surface": "#1b1c19",
+            "on-secondary": "#ffffff",
+            "on-secondary-container": "#4f685d",
+            "surface-dim": "#dcdad5",
+            "tertiary": "#612923",
+            "surface-container-high": "#eae8e3",
+            "surface-bright": "#fbf9f4",
+            "on-tertiary-container": "#ffb0a6",
+            "surface-tint": "#236a53",
+            "secondary-fixed": "#cde9db",
+            "on-tertiary-fixed": "#390b08",
+            "primary-container": "#0f5c46",
+            "outline": "#6f7974",
+            "background": "#fbf9f4",
+            "on-primary-fixed-variant": "#00513c",
+            "primary-fixed-dim": "#8fd5b8"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {},
+          "fontFamily": {
+            "headline": [
+              "Geist"
+            ],
+            "display": [
+              "Geist"
+            ],
+            "body": [
+              "Geist"
+            ],
+            "label": [
+              "JetBrains Mono"
+            ]
+          },
+          "fontSize": {}
+        },
+      },
+    }
+  </script>
+<style>
+    body {
+      font-family: 'Geist', sans-serif;
+      background-color: #fbf9f4;
+      color: #1b1c19;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface min-h-screen flex flex-col">
+<!-- 1. TOP MASTHEAD & ON-CHAIN COORDINATE TAPE -->
+<header class="w-full bg-surface border-b border-outline-variant">
+<div class="max-w-[1440px] mx-auto px-8 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+<!-- Left: Monogram, Title, Stamp, Subtitle -->
+<div class="flex items-center gap-4">
+<div class="w-9 h-9 border border-on-surface bg-surface-container-lowest flex items-center justify-center shrink-0">
+<span class="font-label text-xs font-semibold tracking-tighter text-on-surface">CC</span>
+</div>
+<div>
+<div class="flex items-center gap-3">
+<h1 class="text-xl font-bold tracking-tight font-headline text-on-surface">ClauseCover</h1>
+<span class="font-label text-[10px] font-medium tracking-wider px-1.5 py-0.5 border border-outline-variant bg-surface-container-low text-on-surface-variant">LIVE TESTNET</span>
+</div>
+<p class="text-xs text-on-surface-variant mt-0.5 font-body">Two-Sided Plain-English Parametric DeFi Protection</p>
+</div>
+</div>
+<!-- Right: Single Horizontal Architectural Ticker Strip -->
+<div class="flex flex-wrap items-center border border-outline-variant bg-surface-container-lowest divide-x divide-outline-variant">
+<a class="px-3.5 py-2 hover:bg-surface-container-low transition-colors flex flex-col" href="#hedera-vault" onclick="showCoordinateToast('Hedera PolicyVault Contract: 0.0.11732331 (Testnet)')">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">HEDERA VAULT</span>
+<span class="font-label text-xs font-medium text-on-surface tabular-nums">0.0.11732331</span>
+</a>
+<a class="px-3.5 py-2 hover:bg-surface-container-low transition-colors flex flex-col" href="#hcs-topic" onclick="showCoordinateToast('HCS Consensus Audit Topic: 0.0.11732235')">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">HCS TOPIC</span>
+<span class="font-label text-xs font-medium text-on-surface tabular-nums">0.0.11732235</span>
+</a>
+<a class="px-3.5 py-2 hover:bg-surface-container-low transition-colors flex flex-col" href="#ens-root" onclick="showCoordinateToast('ENS Root Registry: clausecover.eth')">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">ENS ROOT</span>
+<span class="font-label text-xs font-medium text-on-surface">clausecover.eth</span>
+</a>
+<a class="px-3.5 py-2 hover:bg-surface-container-low transition-colors flex flex-col" href="#uniswap-v4" onclick="showCoordinateToast('Uniswap v4 Dynamic Fee Hook: ELEVATED Regime (0.30%)')">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">UNISWAP v4 SHIELD</span>
+<span class="font-label text-xs font-semibold text-tertiary tabular-nums">ELEVATED 0.30%</span>
+</a>
+</div>
+</div>
+<!-- 2. EDITORIAL NAVIGATION BAR -->
+<nav class="max-w-[1440px] mx-auto px-8 flex items-center gap-8 border-t border-outline-variant bg-surface-container-low/50">
+<a class="py-3 text-xs font-label tracking-wide border-b-2 border-primary text-primary font-medium" href="#underwriting">01 Underwriting Desk</a>
+<a class="py-3 text-xs font-label tracking-wide text-on-surface-variant hover:text-on-surface transition-colors border-b-2 border-transparent" href="#tribunal" onclick="showCoordinateToast('02 Claims Tribunal — Switch view')">02 Claims Tribunal</a>
+<a class="py-3 text-xs font-label tracking-wide text-on-surface-variant hover:text-on-surface transition-colors border-b-2 border-transparent" href="#shield" onclick="showCoordinateToast('03 v4 LP Shield &amp; Proofs — Switch view')">03 v4 LP Shield &amp; Proofs</a>
+<a class="py-3 text-xs font-label tracking-wide text-on-surface-variant hover:text-on-surface transition-colors border-b-2 border-transparent" href="#ledger" onclick="showCoordinateToast('04 ENS Root &amp; HCS Ledger — Switch view')">04 ENS Root &amp; HCS Ledger</a>
+</nav>
+</header>
+<!-- MAIN WORKSPACE -->
+<main class="flex-1 w-full max-w-[1440px] mx-auto px-8 py-6 flex flex-col gap-6">
+<!-- 3. ASYMMETRIC FLAGSHIP LIVE GOVERNANCE BANNER (65/35 Split) -->
+<section class="w-full border border-outline-variant bg-surface-container-lowest grid grid-cols-1 lg:grid-cols-12">
+<!-- Left (65% -> 8 cols on 12-col grid, or custom 65/35) -->
+<div class="lg:col-span-8 p-5 border-b lg:border-b-0 lg:border-r border-outline-variant flex flex-col justify-between gap-2.5">
+<div class="flex items-center gap-2.5">
+<span class="font-label text-[10px] font-semibold tracking-wider text-primary uppercase">FLAGSHIP LIVE WEEKEND POLICY — PRE-REGISTERED BEFORE VOTE CLOSE</span>
+</div>
+<h2 class="text-base font-semibold font-headline text-on-surface leading-snug">
+          Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance
+        </h2>
+<div class="font-label text-xs text-on-surface-variant tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
+<span>Snapshot State: <strong class="text-primary font-semibold">ACTIVE</strong></span>
+<span class="text-outline-variant">·</span>
+<span>Votes: <strong class="text-on-surface font-medium">9</strong></span>
+<span class="text-outline-variant">·</span>
+<span>Closes: <strong class="text-on-surface font-medium">Sun, 06 Dec 2026 15:58 GMT</strong></span>
+<span class="text-outline-variant">·</span>
+<span>Pre-Signed Hedera Schedule: <strong class="text-on-surface font-medium">0.0.11732410</strong></span>
+</div>
+</div>
+<!-- Right (35% -> 4 cols): Compact 2x2 hairline-divided ledger matrix -->
+<div class="lg:col-span-4 grid grid-cols-2 grid-rows-2 divide-x divide-y divide-outline-variant bg-surface-container-low/40">
+<div class="p-3.5 flex flex-col justify-center">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">VAULT POLICIES</span>
+<span class="font-label text-sm font-semibold text-on-surface tabular-nums mt-0.5">3</span>
+</div>
+<div class="p-3.5 flex flex-col justify-center">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">LOCKED COLLATERAL</span>
+<span class="font-label text-sm font-semibold text-on-surface tabular-nums mt-0.5">1.2000 HBAR</span>
+</div>
+<div class="p-3.5 flex flex-col justify-center">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">PREMIUMS EARNED</span>
+<span class="font-label text-sm font-semibold text-on-surface tabular-nums mt-0.5">0.1194 HBAR</span>
+</div>
+<div class="p-3.5 flex flex-col justify-center">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">HIP-1215 AUTO-EXPIRY</span>
+<span class="font-label text-sm font-semibold text-primary tabular-nums mt-0.5">0x16b LIVE</span>
+</div>
+</div>
+</section>
+<!-- 4. PRIMARY ASYMMETRIC WORKSPACE (56% Left / 44% Right Split) -->
+<section class="w-full grid grid-cols-1 lg:grid-cols-100 gap-6 items-start">
+<style>
+        @media (min-width: 1024px) {
+          .lg\:grid-cols-100 {
+            grid-template-columns: 56fr 44fr;
+          }
+        }
+      </style>
+<!-- Left Folio (56%) — Parametric Policy Term Sheet Composer -->
+<div class="border border-outline-variant bg-surface-container-lowest flex flex-col">
+<!-- Header -->
+<div class="px-6 py-4 border-b border-outline-variant flex items-center justify-between gap-4">
+<h3 class="text-base font-semibold font-headline text-on-surface">Clause Term Sheet</h3>
+<span class="font-label text-[10px] font-medium tracking-wider px-2 py-1 border border-outline-variant bg-surface-container-low text-on-surface-variant">ZERO-WALLET JUDGE SANDBOX</span>
+</div>
+<div class="p-6 flex flex-col gap-5">
+<!-- Concise helper description -->
+<p class="text-sm text-on-surface-variant leading-relaxed">
+            Three frontier-lab AI underwriters independently price any verifiable plain-English clause against allowlisted primary data sources.
+          </p>
+<!-- Quick template selector buttons -->
+<div class="flex flex-col gap-2">
+<span class="font-label text-[10px] text-on-surface-variant tracking-wider">QUICK CLAUSE TEMPLATES</span>
+<div class="flex flex-wrap gap-2" id="template-buttons">
+<button class="template-btn px-3 py-1.5 text-xs font-label border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors rounded-lg" onclick="selectTemplate('ampleforth', this)" type="button">
+                Ampleforth DAO (Live Sat)
+              </button>
+<button class="template-btn px-3 py-1.5 text-xs font-label border border-primary bg-primary text-on-primary font-medium transition-colors rounded-lg" onclick="selectTemplate('usdc', this)" type="button">
+                USDC/USD &gt;3% Depeg
+              </button>
+<button class="template-btn px-3 py-1.5 text-xs font-label border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors rounded-lg" onclick="selectTemplate('exploit', this)" type="button">
+                Vault $1M Exploit
+              </button>
+<button class="template-btn px-3 py-1.5 text-xs font-label border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:text-on-surface hover:border-outline transition-colors rounded-lg" onclick="selectTemplate('ambiguous', this)" type="button">
+                Test Ambiguous Clause (Expect Decline)
+              </button>
+</div>
+</div>
+<!-- Large crisp multi-line text area -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label text-[10px] text-on-surface-variant tracking-wider" for="clause-input">CANONICAL PLAIN-ENGLISH TRIGGER CLAUSE</label>
+<textarea class="w-full p-3.5 font-label text-xs leading-relaxed text-on-surface bg-surface-container-low/50 border border-outline-variant focus:border-primary focus:ring-0 rounded-lg resize-none" id="clause-input" rows="4">Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.</textarea>
+</div>
+<!-- Inline 3-column structured parameter row -->
+<div class="grid grid-cols-1 sm:grid-cols-3 border border-outline-variant divide-y sm:divide-y-0 sm:divide-x divide-outline-variant bg-surface-container-low/30">
+<div class="p-3 flex flex-col gap-1">
+<label class="font-label text-[10px] text-on-surface-variant tracking-wider" for="param-cover">PAYOUT COVER (HBAR)</label>
+<input class="w-full bg-transparent border-0 p-0 font-label text-sm font-semibold text-on-surface tabular-nums focus:ring-0" id="param-cover" type="text" value="0.30"/>
+</div>
+<div class="p-3 flex flex-col gap-1">
+<label class="font-label text-[10px] text-on-surface-variant tracking-wider" for="param-expiry">EXPIRY WINDOW (SEC)</label>
+<input class="w-full bg-transparent border-0 p-0 font-label text-sm font-semibold text-on-surface tabular-nums focus:ring-0" id="param-expiry" type="text" value="86400"/>
+</div>
+<div class="p-3 flex flex-col gap-1">
+<label class="font-label text-[10px] text-on-surface-variant tracking-wider" for="param-domains">ALLOWLISTED PRIMARY DOMAINS</label>
+<input class="w-full bg-transparent border-0 p-0 font-label text-xs font-medium text-on-surface focus:ring-0 truncate" id="param-domains" type="text" value="defillama.com, status.circle.com, api.coingecko.com"/>
+</div>
+</div>
+<!-- Action bar -->
+<div class="pt-2 flex flex-wrap items-center gap-3">
+<button class="px-5 py-2.5 bg-primary hover:bg-primary-container text-on-primary text-xs font-label font-medium tracking-wide rounded-lg transition-colors" id="btn-request-quotes" onclick="simulateQuotes()" type="button">
+              Request Live 3-Lab Quotes
+            </button>
+<button class="px-5 py-2.5 border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-xs font-label font-medium tracking-wide rounded-lg transition-colors" onclick="showCoordinateToast('Binding winning quote (EventDesk Contrarian · 0.0327 HBAR) on Hedera PolicyVault 0.0.11732331...')" type="button">
+              Bind Winning Quote on Hedera
+            </button>
+</div>
+</div>
+</div>
+<!-- Right Folio (44%) — Live 3-Lab Underwriting Bid Ladder -->
+<div class="border border-outline-variant bg-surface-container-lowest flex flex-col">
+<!-- Header -->
+<div class="px-6 py-4 border-b border-outline-variant flex flex-wrap items-center justify-between gap-2">
+<h3 class="text-base font-semibold font-headline text-on-surface">Competing AI Underwriter Bids</h3>
+<span class="font-label text-[11px] font-medium text-primary tabular-nums">
+            Winner: EventDesk Contrarian · Spread 303 bps
+          </span>
+</div>
+<!-- Structured vertical bid ladder separated by crisp hairline rules -->
+<div class="divide-y divide-outline-variant">
+<!-- Bid Row 1 (Winner, bold left accent bar) -->
+<div class="p-5 border-l-4 border-primary bg-surface-container-lowest flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div>
+<div class="flex flex-wrap items-center gap-2">
+<span class="text-sm font-semibold font-headline text-on-surface">EventDesk Contrarian</span>
+<span class="font-label text-[10px] font-semibold tracking-wider px-1.5 py-0.5 border border-primary text-primary bg-surface-container-low">LOWEST WINNING BID</span>
+</div>
+<p class="font-label text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                  contrarian.clausecover.eth · DeepSeek deepseek-v4.1-flash · 3120ms
+                </p>
+</div>
+<div class="text-right shrink-0">
+<span class="font-label text-sm font-semibold text-primary tabular-nums">0.0327 HBAR</span>
+<span class="block font-label text-[11px] text-on-surface-variant tabular-nums">(3.27%)</span>
+</div>
+</div>
+<div class="font-label text-[11px] text-on-surface tabular-nums bg-surface-container-low px-2.5 py-1.5 border border-outline-variant/60">
+              Prob 1.5% · Load 1.08x · Verifiability 95/100 · Cap 18 HBAR
+            </div>
+<p class="text-xs text-on-surface-variant leading-relaxed line-clamp-2">
+              Dual-oracle consensus across CoinGecko and DeFiLlama eliminates single-feed wick risk; 30-minute sustained breach threshold keeps 24h tail probability below 1.5%.
+            </p>
+</div>
+<!-- Bid Row 2 -->
+<div class="p-5 bg-surface-container-lowest flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div>
+<span class="text-sm font-semibold font-headline text-on-surface">QuantDesk Pricer</span>
+<p class="font-label text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                  quant.clausecover.eth · OpenAI gpt-5.6-luna · 4180ms
+                </p>
+</div>
+<div class="text-right shrink-0">
+<span class="font-label text-sm font-semibold text-on-surface tabular-nums">0.0472 HBAR</span>
+<span class="block font-label text-[11px] text-on-surface-variant tabular-nums">(4.72%)</span>
+</div>
+</div>
+<div class="font-label text-[11px] text-on-surface-variant tabular-nums bg-surface-container-low/50 px-2.5 py-1.5 border border-outline-variant/60">
+              Prob 2.0% · Load 1.18x · Verifiability 88/100 · Cap 40 HBAR
+            </div>
+<p class="text-xs text-on-surface-variant leading-relaxed line-clamp-2">
+              Implied stablecoin volatility regime remains elevated; 1.18x capital load reflects intraday liquidity depth variance across secondary DEX pools.
+            </p>
+</div>
+<!-- Bid Row 3 -->
+<div class="p-5 bg-surface-container-lowest flex flex-col gap-2.5">
+<div class="flex items-start justify-between gap-4">
+<div>
+<span class="text-sm font-semibold font-headline text-on-surface">Actuary Vault</span>
+<p class="font-label text-[11px] text-on-surface-variant mt-0.5 tabular-nums">
+                  actuary.clausecover.eth · Anthropic claude-haiku-5-5 · 3490ms
+                </p>
+</div>
+<div class="text-right shrink-0">
+<span class="font-label text-sm font-semibold text-on-surface tabular-nums">0.0630 HBAR</span>
+<span class="block font-label text-[11px] text-on-surface-variant tabular-nums">(6.30%)</span>
+</div>
+</div>
+<div class="font-label text-[11px] text-on-surface-variant tabular-nums bg-surface-container-low/50 px-2.5 py-1.5 border border-outline-variant/60">
+              Prob 2.0% · Load 1.45x · Verifiability 92/100 · Cap 25 HBAR
+            </div>
+<p class="text-xs text-on-surface-variant leading-relaxed line-clamp-2">
+              Conservative reserve loading applied for correlated stablecoin redemption events; strong domain allowlist yields 92/100 settlement verifiability.
+            </p>
+</div>
+</div>
+<!-- Recessed ledger footer -->
+<div class="px-6 py-3 bg-surface-container-low border-t border-outline-variant flex items-center justify-between">
+<span class="font-label text-xs text-on-surface-variant tabular-nums">
+            Canonical ENS Clause Hash: <strong class="text-on-surface font-medium">0x62116e66…6c4ac389</strong>
+</span>
+</div>
+</div>
+</section>
+<!-- Subtle inline status bar for interactive feedback (hidden by default) -->
+<div class="hidden border border-outline-variant bg-surface-container-low px-4 py-2.5 flex items-center justify-between" id="status-banner">
+<span class="font-label text-xs text-on-surface" id="status-banner-text"></span>
+<button class="font-label text-[10px] text-on-surface-variant hover:text-on-surface uppercase tracking-wider" onclick="document.getElementById('status-banner').classList.add('hidden')" type="button">DISMISS</button>
+</div>
+</main>
+<!-- 5. MINIMAL ARCHITECTURAL FOOTER -->
+<footer class="w-full border-t border-outline-variant bg-surface mt-auto">
+<div class="max-w-[1440px] mx-auto px-8 py-4 flex items-center justify-between">
+<p class="font-label text-xs text-on-surface-variant">
+        ClauseCover · ETHGlobal Agentic Markets 2026 · Hedera PolicyVault + HIP-1215 + Nested Schedule Service + ENS + Uniswap v4
+      </p>
+</div>
+</footer>
+<script>
+    const templates = {
+      ampleforth: {
+        clause: "Triggers payout if Snapshot proposal 0x7b4c...91a2 (Ampleforth DAO USDC distribution) fails to reach quorum or is vetoed before Sun, 06 Dec 2026 15:58 GMT.",
+        cover: "0.45",
+        expiry: "172800",
+        domains: "snapshot.org, hub.snapshot.org, etherscan.io"
+      },
+      usdc: {
+        clause: "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.",
+        cover: "0.30",
+        expiry: "86400",
+        domains: "defillama.com, status.circle.com, api.coingecko.com"
+      },
+      exploit: {
+        clause: "Triggers payout if CertiK, PeckShield, or protocol governance confirms an unauthorized smart contract drain exceeding $1,000,000 USD on the insured vault.",
+        cover: "1.00",
+        expiry: "604800",
+        domains: "defillama.com, etherscan.io, rekt.news"
+      },
+      ambiguous: {
+        clause: "Triggers payout if the market feels generally bad or if a major token drops significantly sometime this week.",
+        cover: "0.50",
+        expiry: "86400",
+        domains: "any"
+      }
+    };
+
+    function selectTemplate(key, btnEl) {
+      const data = templates[key];
+      if (!data) return;
+      document.getElementById('clause-input').value = data.clause;
+      document.getElementById('param-cover').value = data.cover;
+      document.getElementById('param-expiry').value = data.expiry;
+      document.getElementById('param-domains').value = data.domains;
+
+      document.querySelectorAll('.template-btn').forEach(btn => {
+        btn.classList.remove('border-primary', 'bg-primary', 'text-on-primary', 'font-medium');
+        btn.classList.add('border-outline-variant', 'bg-surface-container-lowest', 'text-on-surface-variant');
+      });
+      btnEl.classList.remove('border-outline-variant', 'bg-surface-container-lowest', 'text-on-surface-variant');
+      btnEl.classList.add('border-primary', 'bg-primary', 'text-on-primary', 'font-medium');
+    }
+
+    function showCoordinateToast(message) {
+      const banner = document.getElementById('status-banner');
+      const text = document.getElementById('status-banner-text');
+      text.textContent = message;
+      banner.classList.remove('hidden');
+    }
+
+    function simulateQuotes() {
+      const btn = document.getElementById('btn-request-quotes');
+      const originalText = btn.textContent;
+      btn.textContent = 'Querying 3-Lab Underwriters...';
+      btn.disabled = true;
+      setTimeout(() => {
+        btn.textContent = originalText;
+        btn.disabled = false;
+        showCoordinateToast('3-Lab Underwriting complete: EventDesk Contrarian remains lowest winning bid at 0.0327 HBAR (3.27%).');
+      }, 650);
+    }
+  </script>
+</body></html>
