@@ -34,7 +34,8 @@ contract PolicyVault {
         string ensPolicyName;          // e.g. "policy-001.clausecover.eth" or "clausecover.eth"
         address buyer;                 // Protected DeFi user / agent receiving payout on trigger
         address underwriter;           // Winning AI underwriter agent posting 100% payout collateral
-        address triggerAccount;        // Dedicated Hedera KeyList(2-of-2: [UW, 2-of-3 Labs]) EVM address
+        address triggerAccount;        // Dedicated Hedera KeyList(2-of-2: [UW, 2-of-3 Labs]) payer account
+        address scheduleExecutor;      // ScheduleCreate originator (EVM msg.sender during Hedera scheduled exec)
         uint256 payoutAmount;          // 100% locked collateral in weibars (HBAR)
         uint256 premiumPaid;           // Premium paid by buyer in weibars
         uint256 protocolFee;           // 0.50% fee retained by protocol treasury
@@ -230,6 +231,7 @@ contract PolicyVault {
         p.buyer = buyer;
         p.underwriter = underwriter;
         p.triggerAccount = triggerAccount;
+        p.scheduleExecutor = msg.sender;
         p.payoutAmount = payoutAmount;
         p.premiumPaid = premiumPaid;
         p.protocolFee = protocolFee;
@@ -270,9 +272,11 @@ contract PolicyVault {
     function _tryScheduleExpiry(uint256 policyId, uint64 expiry) internal {
         IHederaScheduleService hss = IHederaScheduleService(HSS_PRECOMPILE);
         bytes memory cb = abi.encodeCall(this.expirePolicy, (policyId));
+        // Add +3s buffer above policy.expiry so Hedera EVM block.timestamp (block start) is guaranteed >= expiry.
+        uint256 targetSecond = uint256(expiry) + 3;
 
         // Probe capacity on Hedera (handles non-Hedera local EVM safely via try/catch)
-        try hss.hasScheduleCapacity(uint256(expiry), EXPIRY_CALLBACK_GAS) returns (bool hasCap) {
+        try hss.hasScheduleCapacity(targetSecond, EXPIRY_CALLBACK_GAS) returns (bool hasCap) {
             if (!hasCap) {
                 emit ExpiryScheduleFallback(policyId, -1);
                 return;
@@ -282,7 +286,7 @@ contract PolicyVault {
             return;
         }
 
-        try hss.scheduleCall(address(this), uint256(expiry), EXPIRY_CALLBACK_GAS, 0, cb) returns (
+        try hss.scheduleCall(address(this), targetSecond, EXPIRY_CALLBACK_GAS, 0, cb) returns (
             int64 rc,
             address scheduleAddr
         ) {
@@ -338,7 +342,7 @@ contract PolicyVault {
     function executePayout(uint256 policyId) external nonReentrant {
         Policy storage p = policies[policyId];
         if (p.status != PolicyStatus.ACTIVE) revert PolicyNotActive();
-        if (msg.sender != p.triggerAccount) revert Unauthorized();
+        if (msg.sender != p.triggerAccount && msg.sender != p.scheduleExecutor) revert Unauthorized();
         if (block.timestamp > p.expiry) revert PolicyExpired();
         if (p.triggerAttestations < 2) revert QuorumNotRecorded();
 

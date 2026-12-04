@@ -29,7 +29,7 @@ contract ClauseCoverHookTest is Test {
         labB = vm.addr(labBKey);
         labC = vm.addr(labCKey);
 
-        hook = new ClauseCoverHook(poolManager, [labA, labB, labC]);
+        hook = new ClauseCoverHook(poolManager, address(this), [labA, labB, labC]);
         key = ClauseCoverHook.PoolKey({
             currency0: address(0x1000),
             currency1: address(0x2000),

@@ -105,10 +105,10 @@ contract ClauseCoverHook {
         _;
     }
 
-    constructor(address _poolManager, address[3] memory _tribunalLabs) {
-        if (_poolManager == address(0)) revert InvalidParams();
+    constructor(address _poolManager, address _owner, address[3] memory _tribunalLabs) {
+        if (_poolManager == address(0) || _owner == address(0)) revert InvalidParams();
         poolManager = _poolManager;
-        owner = msg.sender;
+        owner = _owner;
 
         for (uint8 i = 0; i < 3; i++) {
             if (_tribunalLabs[i] == address(0)) revert InvalidParams();
