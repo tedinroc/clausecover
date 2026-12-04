@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClauseCover — Two-Sided Plain-English Parametric DeFi Protection</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">CC</div>
+      <div>
+        <div class="brand-title">ClauseCover <span class="badge badge-cyan">LIVE TESTNET</span></div>
+        <div class="brand-sub">Two-Sided Plain-English Parametric DeFi Protection Market</div>
+      </div>
+    </div>
+
+    <div class="telemetry-strip" id="telemetryStrip">
+      <a class="tele-pill" id="pillVault" href="#" target="_blank" rel="noreferrer">
+        <span class="dot dot-green"></span>
+        <span>Hedera PolicyVault</span>
+        <code id="vaultIdCode">loading…</code>
+      </a>
+      <a class="tele-pill" id="pillHcs" href="#" target="_blank" rel="noreferrer">
+        <span class="dot dot-cyan"></span>
+        <span>HCS Ledger</span>
+        <code id="hcsIdCode">loading…</code>
+      </a>
+      <a class="tele-pill" id="pillEns" href="https://app.ens.domains/clausecover.eth" target="_blank" rel="noreferrer">
+        <span class="dot dot-amber" id="ensDot"></span>
+        <span>ENS Root</span>
+        <code id="ensNameCode">clausecover.eth</code>
+      </a>
+      <a class="tele-pill" id="pillV4" href="#" target="_blank" rel="noreferrer">
+        <span class="dot dot-green"></span>
+        <span>Uniswap v4 Shield</span>
+        <code id="v4FeeCode">loading…</code>
+      </a>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="desk">1. Underwriting Market Desk</button>
+    <button class="tab" data-tab="tribunal">2. 2-of-3 Adversarial Claims Tribunal</button>
+    <button class="tab" data-tab="proofs">3. Uniswap v4 LP Shield &amp; On-Chain Proofs</button>
+    <button class="tab" data-tab="ens">4. ENS Policy Root &amp; HCS Audit Trail</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: MARKET DESK & LIVE 3-LAB RFQ -->
+    <section class="panel active" id="tab-desk">
+      <div class="hero-banner">
+        <div class="hero-left">
+          <div class="eyebrow">FLAGSHIP LIVE WEEKEND POLICY · PRE-REGISTERED ON HEDERA BEFORE VOTE CLOSE</div>
+          <h1 id="flagshipTitle">Ampleforth DAO Governance Dissolution Vote (Closes Sat Dec 5)</h1>
+          <p class="muted" id="flagshipMeta">Loading live Snapshot GraphQL tally and Hedera pre-signed schedule…</p>
+        </div>
+        <div class="hero-stats" id="flagshipStats">
+          <div class="stat-box">
+            <span class="stat-label">Vault Policies</span>
+            <strong id="statTotalPolicies">—</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Locked Collateral</span>
+            <strong id="statCollateral">—</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Premiums Earned</span>
+            <strong id="statPremiums">—</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">HIP-1215 Auto-Expiry</span>
+            <strong class="text-green">0x16b LIVE</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Left: Plain-English Clause Composer -->
+        <div class="card">
+          <div class="card-head">
+            <h2>Compose Plain-English Risk Clause</h2>
+            <span class="tag">Zero-Wallet Judge Sandbox</span>
+          </div>
+          <p class="card-desc">
+            Write ANY verifiable DeFi, DAO governance, exploit, or stablecoin depeg risk clause. Three independent frontier-lab AI underwriters
+            (<strong>Anthropic</strong>, <strong>OpenAI</strong>, <strong>DeepSeek</strong>) read the clause + live telemetry and bid competing premiums in seconds.
+          </p>
+
+          <div class="preset-row">
+            <button class="chip" data-preset="ampleforth">Ampleforth DAO (Live Sat)</button>
+            <button class="chip" data-preset="depeg">USDC/DAI &gt;3% Depeg</button>
+            <button class="chip" data-preset="exploit">Vault $1M Exploit</button>
+            <button class="chip chip-warn" data-preset="ambiguous">Test Ambiguous Clause (Expect Decline)</button>
+          </div>
+
+          <label class="field-label" for="clauseInput">Canonical Plain-English Trigger Clause</label>
+          <textarea id="clauseInput" rows="4"></textarea>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="payoutInput">Payout Cover (HBAR)</label>
+              <input id="payoutInput" type="number" step="0.05" min="0.1" max="5" value="0.25" />
+            </div>
+            <div>
+              <label class="field-label" for="durationInput">Expiry Window (seconds)</label>
+              <input id="durationInput" type="number" min="60" max="604800" value="300" />
+            </div>
+            <div>
+              <label class="field-label" for="domainsInput">Allowlisted Primary Domains</label>
+              <input id="domainsInput" type="text" value="hub.snapshot.org, snapshot.box, defillama.com" />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnRequestRfq" class="btn btn-primary">Request Live 3-Lab Quotes</button>
+            <button id="btnBindPolicy" class="btn btn-emerald" disabled>Bind Winning Quote On Hedera Testnet</button>
+          </div>
+          <div id="rfqStatus" class="status-note"></div>
+        </div>
+
+        <!-- Right: Competing 3-Lab Underwriter Quotes -->
+        <div class="card">
+          <div class="card-head">
+            <h2>Competing AI Underwriter Bids</h2>
+            <span class="tag" id="spreadBadge">3 Frontier Labs Ready</span>
+          </div>
+          <div id="quotesContainer" class="quotes-stack">
+            <div class="empty-state">
+              Click <strong>Request Live 3-Lab Quotes</strong> to watch Anthropic (Actuary), OpenAI (QuantDesk), and DeepSeek (Contrarian) independently price your clause in real time.
+            </div>
+          </div>
+
+          <div id="bindResultBox" class="result-box hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ADVERSARIAL CLAIMS TRIBUNAL -->
+    <section class="panel" id="tab-tribunal">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>Adversarial Claims &amp; Prompt-Injection Arena</h2>
+            <span class="tag">Code + 2-of-3 Lab Quorum</span>
+          </div>
+          <p class="card-desc">
+            Attack the tribunal yourself. Every lab independently inspects untrusted primary source text, must extract a
+            <strong>character-for-character verified verbatim quote</strong>, and passes deterministic domain + injection checks before signing a Hedera <code>ScheduleSign</code>.
+          </p>
+
+          <div class="preset-row">
+            <button class="chip chip-green" data-claim="valid">Load Verified Match (2-of-3 Trigger)</button>
+            <button class="chip chip-danger" data-claim="injection">Load Prompt-Injection Attack</button>
+            <button class="chip chip-warn" data-claim="premature">Load Active / Unclosed Rumor</button>
+            <button class="chip" data-claim="untrusted">Load Untrusted Blog Domain</button>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label class="field-label" for="claimPolicySelect">Target Policy</label>
+              <select id="claimPolicySelect"></select>
+            </div>
+            <div>
+              <label class="field-label" for="claimSourceUrl">Primary Source URL</label>
+              <input id="claimSourceUrl" type="text" value="https://hub.snapshot.org/graphql" />
+            </div>
+          </div>
+
+          <label class="field-label" for="claimClauseText">Immutable ENS Clause Under Adjudication</label>
+          <textarea id="claimClauseText" rows="3"></textarea>
+
+          <label class="field-label" for="claimEvidenceText">Untrusted Primary Source Text (Edit to Try Your Own Attack!)</label>
+          <textarea id="claimEvidenceText" rows="5"></textarea>
+
+          <div class="btn-row">
+            <button id="btnEvaluateClaim" class="btn btn-primary">Run 3-Lab Tribunal &amp; Publish to HCS</button>
+            <label class="checkbox-inline">
+              <input type="checkbox" id="chkExecutePayout" />
+              <span>Execute live Hedera 2-of-3 <code>ScheduleSign</code> payout if bound session policy triggers</span>
+            </label>
+          </div>
+          <div id="tribunalStatus" class="status-note"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Tribunal Consensus Verdict</h2>
+            <span class="tag" id="quorumBadge">Awaiting Evidence</span>
+          </div>
+          <div id="tribunalSummary" class="verdict-banner hidden"></div>
+          <div id="tribunalLabsContainer" class="quotes-stack">
+            <div class="empty-state">
+              Submit verified evidence OR a hostile prompt-injection payload on the left to inspect all three independent frontier labs' verdicts, verbatim substring checks, and Hedera HCS receipts.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: UNISWAP V4 LP SHIELD & ON-CHAIN PROOFS -->
+    <section class="panel" id="tab-proofs">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>Uniswap v4 Dynamic-Fee LP Shield (Sepolia)</h2>
+            <span class="tag" id="v4StateTag">PoolManager 0xE03A…3543</span>
+          </div>
+          <p class="card-desc">
+            The same 2-of-3 frontier-lab tribunal protecting Hedera policyholders simultaneously shields Uniswap v4 LPs from black-swan toxic flow (LVR).
+            <code>ClauseCoverHook</code> verifies 2 distinct EIP-712 lab signatures tied to the Hedera HCS sequence before surging <code>beforeSwap</code> dynamic fees.
+          </p>
+
+          <div class="v4-gauge-row">
+            <div class="gauge-box">
+              <span class="stat-label">Active Pool State</span>
+              <strong id="v4StateVal">—</strong>
+            </div>
+            <div class="gauge-box">
+              <span class="stat-label">Dynamic Swap Fee</span>
+              <strong id="v4FeeVal" class="text-cyan">—</strong>
+            </div>
+            <div class="gauge-box">
+              <span class="stat-label">Bound HCS Seq</span>
+              <strong id="v4HcsSeqVal">—</strong>
+            </div>
+          </div>
+
+          <div class="kv-list" id="v4MetaList"></div>
+
+          <div class="btn-row" style="margin-top: 14px;">
+            <button class="btn btn-subtle v4-action" data-state="0">Sign 2-of-3 CALM (0.05%)</button>
+            <button class="btn btn-amber v4-action" data-state="1">Sign 2-of-3 ELEVATED (0.30%)</button>
+            <button class="btn btn-danger v4-action" data-state="2">Sign 2-of-3 TRIGGERED Surge (1.50%)</button>
+          </div>
+          <div id="v4ActionStatus" class="status-note"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Verified Live Hedera Testnet Proofs</h2>
+            <span class="tag">Every Tx Clickable on HashScan</span>
+          </div>
+          <div id="proofsList" class="proofs-stack">Loading on-chain proofs…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: ENS POLICY ROOT & HCS LEDGER -->
+    <section class="panel" id="tab-ens">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">
+            <h2>Ethereum Mainnet ENS Policy Root</h2>
+            <span class="tag" id="ensStatusTag">Resolving live…</span>
+          </div>
+          <p class="card-desc">
+            Underwriters and Claims Tribunal models resolve the immutable clause wording, allowed primary source domains, and tribunal public keys directly from Ethereum ENS — preventing centralized backend tampering.
+          </p>
+          <div id="ensRecordsBox" class="kv-list">Loading Ethereum Mainnet ENS resolution…</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Live Hedera Consensus Service (HCS) Audit Trail</h2>
+            <button id="btnRefreshHcs" class="btn btn-subtle btn-sm">Refresh Mirror Node</button>
+          </div>
+          <div id="hcsMessagesBox" class="hcs-feed">Loading live Mirror Node messages…</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>ClauseCover · ETHGlobal Agentic Markets 2026 (Start from Scratch) · Hedera PolicyVault + HIP-1215 + Nested Schedule Service + ENS + Uniswap v4</span>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>
