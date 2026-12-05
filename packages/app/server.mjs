@@ -19,7 +19,7 @@ import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 
-import { POLICY_VAULT_ABI, CLAUSECOVER_HOOK_ABI, CLAUSECOVER_V4_ROUTER_ABI } from "../core/abis.mjs";
+import { POLICY_VAULT_V2_ABI as POLICY_VAULT_ABI, CLAUSECOVER_HOOK_ABI, CLAUSECOVER_V4_ROUTER_ABI } from "../core/abis.mjs";
 import {
   buildCanonicalClauseObject,
   computeCanonicalClauseHash,
@@ -336,19 +336,24 @@ const server = http.createServer(async (req, res) => {
         try {
           const vaultEvm = hederaDep.policyVault.evmAddress;
           const uwEvm = hederaDep.actors.underwriter.evmAddress;
-          const [nextId, fees, uwStats, p1, p2, p3, ss] = await Promise.all([
+          const p1Id = BigInt(hederaDep.liveProofs?.policy1_2of3_payout?.policyId || 1);
+          const p2Id = BigInt(hederaDep.liveProofs?.policy2_hip1215_auto_expiry?.policyId || 2);
+          const p3Id = BigInt(hederaDep.liveProofs?.policy3_flagship_ampleforth_live?.policyId || 3);
+          const [nextId, fees, gasTank, uwStats, p1, p2, p3, ss] = await Promise.all([
             hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "nextPolicyId" }),
             hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "protocolFeesAccrued" }),
+            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
             hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
-            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [1n] }),
-            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [2n] }),
-            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [3n] }),
+            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p1Id] }),
+            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p2Id] }),
+            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p3Id] }),
             fetchSaucerSwapV2Telemetry().catch(() => null)
           ]);
           saucerSwapLive = ss;
           vaultLive = {
             totalPoliciesBound: Number(nextId) - 1,
             protocolFeesAccruedHbar: tinybarsToHbarStr(fees),
+            availableGasTankHbar: tinybarsToHbarStr(gasTank),
             underwriterStats: {
               policiesBound: Number(uwStats.policiesBound),
               totalCollateralLockedHbar: tinybarsToHbarStr(uwStats.totalCollateralLocked),
@@ -521,16 +526,18 @@ const server = http.createServer(async (req, res) => {
           await hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "nextPolicyId" })
         );
         const predictedEnsName = `policy-${nextIdHint}.clausecover.eth`;
-        const triggerAcct = await createNestedTriggerAccount(hClient, uwKey, labKeys, 0.25, `ClauseCover #${nextIdHint} Trigger`);
+        const triggerAcct = await createNestedTriggerAccount(hClient, uwKey, labKeys, 2.0, `ClauseCover #${nextIdHint} Trigger`);
         const expirySec = Math.floor(Date.now() / 1000) + durationSec;
+        const deskAgentMap = { actuary: 267n, quant: 268n, contrarian: 269n };
+        const winningAgentId = deskAgentMap[winningDeskId] || 267n;
 
         const bindTx = await walletHedera.writeContract({
           address: vaultEvm,
           abi: POLICY_VAULT_ABI,
           functionName: "bindPolicy",
-          args: [clauseHash, predictedEnsName, buyerAcct.address, uwAcct.address, triggerAcct.evmAddress, payoutTiny, premiumTiny, BigInt(expirySec), true],
+          args: [clauseHash, predictedEnsName, buyerAcct.address, uwAcct.address, winningAgentId, triggerAcct.evmAddress, payoutTiny, premiumTiny, BigInt(expirySec), true],
           value: exactValueWeibars,
-          gas: 1_100_000n
+          gas: 3_000_000n
         });
         const bindRcpt = await hederaPublicClient.waitForTransactionReceipt({ hash: bindTx });
         if (bindRcpt.status !== "success") return sendJson(res, 502, { ok: false, error: `bindPolicy reverted (tx=${bindTx})` });

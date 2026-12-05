@@ -17,7 +17,7 @@ import { z } from "zod";
 import hederaDep from "../../deployments/hedera-testnet.json" with { type: "json" };
 import sepoliaDep from "../../deployments/sepolia-v4.json" with { type: "json" };
 import sepoliaEnsDep from "../../deployments/sepolia-ens.json" with { type: "json" };
-import { POLICY_VAULT_ABI, CLAUSECOVER_HOOK_ABI, CLAUSECOVER_V4_ROUTER_ABI } from "../core/abis.mjs";
+import { POLICY_VAULT_V2_ABI as POLICY_VAULT_ABI, CLAUSECOVER_HOOK_ABI, CLAUSECOVER_V4_ROUTER_ABI } from "../core/abis.mjs";
 import {
   buildCanonicalClauseObject,
   computeCanonicalClauseHash,
@@ -228,7 +228,7 @@ async function loadOnchainSessionPolicies(hederaClient, vaultEvm) {
     );
     const maxId = Math.min(nextId - 1, 15);
     const items = [];
-    for (let id = 4; id <= maxId; id++) {
+    for (let id = 5; id <= maxId; id++) {
       try {
         const p = await hederaClient.readContract({
           address: vaultEvm,
@@ -424,13 +424,17 @@ export default {
         try {
           const vaultEvm = hederaDep.policyVault.evmAddress;
           const uwEvm = hederaDep.actors.underwriter.evmAddress;
-          const [nextId, fees, uwStats, p1, p2, p3, sess, ss] = await Promise.all([
+          const p1Id = BigInt(hederaDep.liveProofs?.policy1_2of3_payout?.policyId || 1);
+          const p2Id = BigInt(hederaDep.liveProofs?.policy2_hip1215_auto_expiry?.policyId || 2);
+          const p3Id = BigInt(hederaDep.liveProofs?.policy3_flagship_ampleforth_live?.policyId || 3);
+          const [nextId, fees, gasTank, uwStats, p1, p2, p3, sess, ss] = await Promise.all([
             hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "nextPolicyId" }),
             hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "protocolFeesAccrued" }),
+            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
             hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [1n] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [2n] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [3n] }),
+            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p1Id] }),
+            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p2Id] }),
+            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p3Id] }),
             loadOnchainSessionPolicies(hederaClient, vaultEvm),
             fetchSaucerSwapV2Telemetry().catch(() => null)
           ]);
@@ -439,6 +443,7 @@ export default {
           vaultLive = {
             totalPoliciesBound: Number(nextId) - 1,
             protocolFeesAccruedHbar: tinybarsToHbarStr(fees),
+            availableGasTankHbar: tinybarsToHbarStr(gasTank),
             underwriterStats: {
               policiesBound: Number(uwStats.policiesBound),
               totalCollateralLockedHbar: tinybarsToHbarStr(uwStats.totalCollateralLocked),
@@ -658,6 +663,8 @@ export default {
         );
         const predictedEnsName = `policy-${nextIdHint}.clausecover.eth`;
         const expirySec = Math.floor(Date.now() / 1000) + durationSec;
+        const deskAgentMap = { actuary: 267n, quant: 268n, contrarian: 269n };
+        const winningAgentId = deskAgentMap[winningDeskId] || 267n;
 
         const bindTx = await walletHedera.writeContract({
           address: vaultEvm,
@@ -668,6 +675,7 @@ export default {
             predictedEnsName,
             hederaDep.actors.buyer.evmAddress,
             hederaDep.actors.underwriter.evmAddress,
+            winningAgentId,
             hederaDep.liveProofs.policy3_flagship_ampleforth_live.triggerAccount.evmAddress,
             payoutTiny,
             premiumTiny,
@@ -675,7 +683,7 @@ export default {
             true
           ],
           value: exactValueWeibars,
-          gas: 1_100_000n
+          gas: 3_000_000n
         });
         const bindRcpt = await hederaClient.waitForTransactionReceipt({ hash: bindTx });
         if (bindRcpt.status !== "success") {
@@ -835,18 +843,18 @@ export default {
                 for (const sl of signingLabs) {
                   const key = normalizePrivateKey(labKeys[sl.index]);
                   if (!key) continue;
-                  // Skip if this lab already attested on-chain (prevents partial-retry AlreadyAttested revert!)
+                  const labAcct = privateKeyToAccount(key);
+                  // Skip if this lab already attested TRIGGERED on-chain (V2 keys attestations by lab address!)
                   const prevAtt = await hederaClient.readContract({
                     address: vaultEvm,
                     abi: POLICY_VAULT_ABI,
                     functionName: "getAttestation",
-                    args: [BigInt(policyId), sl.index]
+                    args: [BigInt(policyId), labAcct.address]
                   });
                   if (prevAtt.submitted && prevAtt.triggered) {
                     attestationTxs.push({ lab: sl.name, skipped: true, reason: "already attested" });
                     continue;
                   }
-                  const labAcct = privateKeyToAccount(key);
                   const wLab = createWalletClient({
                     account: labAcct,
                     chain: HEDERA_TESTNET_CHAIN,
@@ -865,6 +873,38 @@ export default {
                   attestationTxs.push({ lab: sl.name, txHash: tx, hashscanUrl: `${HASHSCAN_BASE}/transaction/${tx}` });
                 }
 
+                // PolicyVaultV2 ZERO-BACKDOOR settlement: Underwriter signs EIP-712 UnderwriterPayoutPreAuth
+                const uwKey = normalizePrivateKey(env.UNDERWRITER_PRIVATE_KEY);
+                if (!uwKey) throw new Error("UNDERWRITER_PRIVATE_KEY not configured for zero-backdoor EIP-712 settlement");
+                const uwAcct = privateKeyToAccount(uwKey);
+                const uwSig = await uwAcct.signTypedData({
+                  domain: {
+                    name: "ClauseCoverPolicyVault",
+                    version: "2",
+                    chainId: 296,
+                    verifyingContract: vaultEvm
+                  },
+                  types: {
+                    UnderwriterPayoutPreAuth: [
+                      { name: "policyId", type: "uint256" },
+                      { name: "clauseHash", type: "bytes32" },
+                      { name: "buyer", type: "address" },
+                      { name: "underwriter", type: "address" },
+                      { name: "payoutAmount", type: "uint256" },
+                      { name: "expiry", type: "uint64" }
+                    ]
+                  },
+                  primaryType: "UnderwriterPayoutPreAuth",
+                  message: {
+                    policyId: BigInt(policyId),
+                    clauseHash: onchainPol.clauseHash,
+                    buyer: onchainPol.buyer,
+                    underwriter: onchainPol.underwriter,
+                    payoutAmount: onchainPol.payoutAmount,
+                    expiry: onchainPol.expiry
+                  }
+                });
+
                 const deployerAcct = privateKeyToAccount(normalizePrivateKey(env.DEPLOYER_PRIVATE_KEY));
                 const wDep = createWalletClient({
                   account: deployerAcct,
@@ -874,16 +914,16 @@ export default {
                 const payTx = await wDep.writeContract({
                   address: vaultEvm,
                   abi: POLICY_VAULT_ABI,
-                  functionName: "executePayout",
-                  args: [BigInt(policyId)],
+                  functionName: "executePayoutWithUnderwriterSig",
+                  args: [BigInt(policyId), uwSig],
                   gas: 350_000n
                 });
                 const payRcpt = await hederaClient.waitForTransactionReceipt({ hash: payTx });
-                if (payRcpt.status !== "success") throw new Error(`executePayout reverted (tx=${payTx})`);
+                if (payRcpt.status !== "success") throw new Error(`executePayoutWithUnderwriterSig reverted (tx=${payTx})`);
 
                 onchainSettlement = {
                   executedPayout: true,
-                  settlementRail: "HEDERA_EVM_EDGE_SANDBOX",
+                  settlementRail: "HEDERA_V2_ZERO_BACKDOOR_EIP712",
                   attestationTxs,
                   payoutTx: payTx,
                   hashscanPayoutTxUrl: `${HASHSCAN_BASE}/transaction/${payTx}`

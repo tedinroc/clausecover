@@ -1235,25 +1235,24 @@ function renderProofs(data) {
         .join(" · ")
     : "0.0.2661063 / 0.0.2661057";
 
-  const p2Desc = t("proof_02_desc", {
-    sched: "__SCHED__",
-    tx: "__TX__"
-  });
-  const p2DescHtml = esc(p2Desc)
-    .replace(
-      "__SCHED__",
-      `<a href="${safeHttpsUrl(p2.hashscanHip1215Url)}" target="_blank" rel="noreferrer">${esc(p2.hip1215ScheduleId)} ↗</a>`
-    )
-    .replace(
-      "__TX__",
-      `<a href="https://hashscan.io/testnet/transaction/${esc(p2.fallbackExpiryTx)}" target="_blank" rel="noreferrer">${esc(shortHex(p2.fallbackExpiryTx, 10, 6))} ↗</a>`
-    );
+  const ssSwap = lp.saucerSwapV2_live_hedge_swap;
+  const p2DescHtml = p2.triggeredByHssSelfCall && !p2.fallbackExpiryTx
+    ? `HIP-1215 (<code>0x16b</code>) Schedule <a href="${safeHttpsUrl(p2.hashscanHip1215Url)}" target="_blank" rel="noreferrer">${esc(p2.hip1215ScheduleId)} ↗</a> executed natively by Hedera consensus at <code>${esc(p2.hip1215ExecutedTimestamp || "confirmed")}</code> · <code>triggeredByHssSelfCall = true</code> · <strong>0 fallback tx</strong> (100% keeperless refund).`
+    : esc(t("proof_02_desc", { sched: "__SCHED__", tx: "__TX__" }))
+        .replace(
+          "__SCHED__",
+          `<a href="${safeHttpsUrl(p2.hashscanHip1215Url)}" target="_blank" rel="noreferrer">${esc(p2.hip1215ScheduleId)} ↗</a>`
+        )
+        .replace(
+          "__TX__",
+          `<a href="https://hashscan.io/testnet/transaction/${esc(p2.fallbackExpiryTx)}" target="_blank" rel="noreferrer">${esc(shortHex(p2.fallbackExpiryTx, 10, 6))} ↗</a>`
+        );
 
   const cards = [
     `<div class="bid-row is-winner">
       <div class="bid-top">
-        <div class="bid-name">${esc(t("proof_01_title"))}</div>
-        <span class="stamp stamp-emerald">PAID_OUT</span>
+        <div class="bid-name">${esc(t("proof_01_title"))} (Policy #${esc(p1.policyId)})</div>
+        <span class="stamp stamp-emerald">${p1.viaNativeTriggerAccountOnly ? "ZERO-BACKDOOR · PAID_OUT" : "PAID_OUT"}</span>
       </div>
       <div class="bid-meta">
         Trigger: <a href="${safeHttpsUrl(p1.triggerAccount.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p1.triggerAccount.accountId)} ↗</a> ·
@@ -1262,10 +1261,10 @@ function renderProofs(data) {
       <p class="bid-rationale">Consensus Execution: <code>${esc(p1.scheduleExecutedTimestamp)}</code> · Policyholder Credited: <strong>+${esc(p1.buyerReceivedHbar)} HBAR</strong></p>
     </div>`,
 
-    `<div class="bid-row">
+    `<div class="bid-row is-winner">
       <div class="bid-top">
         <div class="bid-name">${esc(t("proof_02_title"))}</div>
-        <span class="stamp stamp-emerald">EXPIRED_REFUNDED</span>
+        <span class="stamp stamp-emerald">${p2.triggeredByHssSelfCall ? "PURE HIP-1215 · EXPIRED_REFUNDED" : "EXPIRED_REFUNDED"}</span>
       </div>
       <p class="bid-rationale">${p2DescHtml}</p>
     </div>`,
@@ -1283,12 +1282,17 @@ function renderProofs(data) {
       <p class="bid-rationale">Snapshot Proposal <code>${esc(shortHex(p3.snapshotProposalId, 10, 6))}</code> · Closes <code>${esc(p3.snapshotEndUtc)}</code></p>
     </div>`,
 
-    `<div class="bid-row">
+    `<div class="bid-row is-winner">
       <div class="bid-top">
         <div class="bid-name">${esc(t("proof_04_title"))}</div>
-        <span class="stamp stamp-emerald">3 AGENTS MINTED</span>
+        <span class="stamp stamp-emerald">${ssSwap ? "LIVE SWAP + 3 AGENTS" : "3 AGENTS MINTED"}</span>
       </div>
       <div class="bid-meta">${ercHtml}</div>
+      ${
+        ssSwap
+          ? `<div class="bid-meta">SaucerSwap V2 Live Swap (${esc(ssSwap.routerContractId)}): <strong>${esc(ssSwap.amountInHbar)} HBAR → +${esc(ssSwap.sauceReceived || ssSwap.sauceBalanceAfter)} SAUCE</strong> · <a href="${safeHttpsUrl(ssSwap.hashscanTxUrl)}" target="_blank" rel="noreferrer">${esc(shortHex(ssSwap.txHash, 10, 6))} ↗</a> · HCS <strong>#${esc(ssSwap.hcsSequence)}</strong></div>`
+          : ""
+      }
       <p class="bid-rationale">SaucerSwap V2 Live Feeds: ${ssHtml}</p>
     </div>`
   ];

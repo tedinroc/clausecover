@@ -104,7 +104,7 @@ async function main() {
     allowedDomains: ["hub.snapshot.org", "snapshot.box", "snapshot.org"],
     clauseHash: sepoliaDep.v4Pool.clauseHash,
     hederaVaultId: hederaDep.policyVault.contractId,
-    payoutHbar: "0.40",
+    payoutHbar: "0.20",
     privateKey: pk
   });
   console.log("    Minted policy-3.clausecover.eth LIVE:", pol3Ens.explorerUrl, "| tx:", pol3Ens.setRecordsTx);

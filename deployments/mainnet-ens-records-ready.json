@@ -1,6 +1,6 @@
 {
   "ensName": "clausecover.eth",
-  "generatedAt": "2026-12-05T03:59:30.001Z",
+  "generatedAt": "2026-12-05T09:22:30.172Z",
   "appUrl": "https://clausecover.pages.dev",
   "records": {
     "url": "https://clausecover.pages.dev",
@@ -9,7 +9,7 @@
     "policy.flagship.clause": "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry.",
     "policy.flagship.hash": "0xbefdcc16add9532010f8dd63bb8cbb9726d04007b3e153e3ddc83701d83b751f",
     "policy.flagship.sources": "hub.snapshot.org,snapshot.box,snapshot.org",
-    "policy.vault.hedera": "0.0.11732331",
+    "policy.vault.hedera": "0.0.11742244",
     "policy.hcs.topic": "0.0.11732235",
     "policy.hook.sepolia": "0x36B21ad1393A75F19A4894830DAA0366014F2080",
     "tribunal.quorum": "2-of-3",

@@ -107,16 +107,16 @@
       "appEnsUrl": "https://explorer.ens.domains/tribunal-deepseek.clausecover.eth"
     }
   ],
-  "upgradedAt": "2026-12-05T03:59:30.000Z",
-  "ensip25MulticallTx": "0x16d08a1179d7e13f2e82151cb017d4064998265bcba40b51833cb3ae66502bcb",
+  "upgradedAt": "2026-12-05T09:22:30.170Z",
+  "ensip25MulticallTx": "0x96ad5f3cf8b7c5a8b4c3a3ddd1d3e0286af0508b85ac0d7e8651f0f593fc023e",
   "policySubnames": [
     {
       "ensName": "policy-3.clausecover.eth",
       "node": "0x8e8f5b6642699ef3bcef532305613132d15291e5edc91c3cb544db1fb25b2bcd",
-      "registerTx": "0xdfce584c13a08078a0a65501944c6fb63645102b1795b8606d2e66b299137dcb",
-      "setRecordsTx": "0x5692f79ad5f8e11b3b4283d4f2e1784c904515fcec11be2e59518ca2f3456e00",
+      "registerTx": null,
+      "setRecordsTx": "0x996a7c05ed5686fd18c233513a34c006b85525e1f5c6cf0a6255dc3ba1022f97",
       "explorerUrl": "https://explorer.ens.domains/policy-3.clausecover.eth",
-      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x5692f79ad5f8e11b3b4283d4f2e1784c904515fcec11be2e59518ca2f3456e00"
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x996a7c05ed5686fd18c233513a34c006b85525e1f5c6cf0a6255dc3ba1022f97"
     }
   ]
 }
