@@ -111,7 +111,7 @@ async function main() {
   const minNeeded = rentWithSlippage + 1_000_000_000_000_000n; // +0.001 ETH gas cushion
   if (balance < minNeeded) {
     console.log(
-      `\n[WAITING FOR FUNDING] Please send at least ${formatEther(minNeeded)} Mainnet ETH (~$8) to ${account.address}, then re-run: npm run register:mainnet-ens`
+      `\n[WAITING FOR FUNDING] Please send at least ${formatEther(minNeeded)} Mainnet ETH (~$8) to ${account.address}, then re-run: npm run register:ens`
     );
     fs.mkdirSync(path.join(ROOT, "deployments"), { recursive: true });
     fs.writeFileSync(

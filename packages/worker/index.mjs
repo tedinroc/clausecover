@@ -24,6 +24,7 @@ import {
   fetchSnapshotProposal,
   fetchLivePrimarySource,
   fetchSaucerSwapV2Telemetry,
+  isAllowedSourceUrl,
   DEFAULT_PRESET_CLAUSES,
   FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
   normalizePrivateKey
@@ -89,15 +90,24 @@ function allowLlmForIp(ip) {
   return true;
 }
 
-function allowOnchainWrite() {
+function canWriteOnchain() {
   const now = Date.now();
   while (onchainWriteTimestamps.length && now - onchainWriteTimestamps[0] > 3_600_000) {
     onchainWriteTimestamps.shift();
   }
-  if (onchainWriteTimestamps.length >= MAX_ONCHAIN_WRITES_PER_HOUR) return false;
-  onchainWriteTimestamps.push(now);
-  return true;
+  return onchainWriteTimestamps.length < MAX_ONCHAIN_WRITES_PER_HOUR;
 }
+
+function recordOnchainWrite() {
+  onchainWriteTimestamps.push(Date.now());
+}
+
+// Strict finite numeric parser that never throws TypeError on { toString: null } and never coerces null/""/false/[] to 0
+const safeNumber = () =>
+  z.preprocess(
+    (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN),
+    z.number().finite()
+  );
 
 const DOMAIN_TOKEN_SCHEMA = z
   .string()
@@ -109,26 +119,26 @@ const DOMAIN_TOKEN_SCHEMA = z
 // Strict Zod schemas for every POST endpoint
 const RfqSchema = z.object({
   clauseText: z.string().trim().min(15, "Clause must be at least 15 characters").max(2000),
-  payoutHbar: z.coerce.number().finite().min(0.1).max(0.5).default(0.25),
-  durationSec: z.coerce.number().int().min(60).max(604_800).default(86_400),
+  payoutHbar: safeNumber().pipe(z.number().min(0.1).max(0.5)).optional().default(0.25),
+  durationSec: safeNumber().pipe(z.number().int().min(60).max(604_800)).optional().default(86_400),
   allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
   snapshotProposalId: z.string().trim().max(128).nullable().optional()
 });
 
 const BindSchema = z.object({
   clauseText: z.string().trim().min(15, "Clause must be at least 15 characters").max(2000),
-  payoutHbar: z.coerce.number().finite().min(0.1).max(0.5),
-  premiumHbar: z.coerce.number().finite().positive().max(0.45),
-  premiumRateBps: z.coerce.number().finite().min(100).max(8800).optional(),
-  durationSec: z.coerce.number().int().min(60).max(604_800).default(3600),
-  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
+  payoutHbar: safeNumber().pipe(z.number().min(0.1).max(0.5)),
+  premiumHbar: safeNumber().pipe(z.number().positive().max(0.45)),
+  premiumRateBps: safeNumber().pipe(z.number().min(100).max(8800)).optional(),
+  durationSec: safeNumber().pipe(z.number().int().min(60).max(604_800)).optional().default(3600),
+  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).min(1, "At least one trusted HTTPS source domain is required").max(12),
   winningDeskId: z.string().trim().max(64).optional().default("actuary"),
   winningDeskName: z.string().trim().max(128).optional().default("AI Underwriter"),
   mintEnsSubname: z.boolean().optional().default(true)
 });
 
 const TribunalSchema = z.object({
-  policyId: z.coerce.number().int().min(1).max(10_000).default(3),
+  policyId: safeNumber().pipe(z.number().int().min(1).max(10_000)).optional().default(3),
   clauseText: z.string().trim().min(10).max(2000),
   allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).min(1).max(12),
   sourceUrl: z.string().trim().url().max(512),
@@ -140,12 +150,12 @@ const TribunalSchema = z.object({
 });
 
 const V4SurgeSchema = z.object({
-  targetState: z.coerce.number().int().min(0).max(2)
+  targetState: safeNumber().pipe(z.number().int().min(0).max(2))
 });
 
 const V4SwapSchema = z.object({
   direction: z.enum(["toxic", "counterflow"]).optional().default("toxic"),
-  amountInTokens: z.coerce.number().finite().min(1).max(25).optional().default(25)
+  amountInTokens: safeNumber().pipe(z.number().min(1).max(25)).optional().default(25)
 });
 
 const AgentHedgeSchema = z.object({
@@ -226,7 +236,12 @@ async function parseJsonBody(request, schema) {
   } catch {
     return { error: "Malformed JSON request body" };
   }
-  const check = schema.safeParse(raw);
+  let check;
+  try {
+    check = schema.safeParse(raw);
+  } catch {
+    return { error: "Invalid request payload types" };
+  }
   if (!check.success) {
     const msg = check.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
     return { error: msg };
@@ -468,7 +483,7 @@ export default {
       // =====================================================================
       // GET /.well-known/agent.json & /api/agents/:deskId/a2a.json (ENSIP-26 A2A!)
       // =====================================================================
-      if (pathname === "/.well-known/agent.json" && (request.method === "GET" || request.method === "HEAD")) {
+      if ((pathname === "/.well-known/agent.json" || pathname === "/.well-known/agent-card.json") && (request.method === "GET" || request.method === "HEAD")) {
         return jsonRes(buildRootA2aAgentCard("https://clausecover.pages.dev"), 200, request);
       }
       const a2aMatch = pathname.match(/^\/api\/agents\/([a-z0-9-]+)\/a2a\.json$/i);
@@ -485,17 +500,36 @@ export default {
         return jsonRes(buildMcpManifest("https://clausecover.pages.dev"), 200, request);
       }
       if (pathname === "/api/mcp" && request.method === "POST") {
+        const guardErr = checkMutationGuard(request);
+        if (guardErr) return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: guardErr } }, 403, request);
         const lenHeader = Number(request.headers.get("Content-Length") || 0);
         if (lenHeader > 65_536) return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Body too large" } }, 413, request);
+        let rawText;
         let rpc;
         try {
-          rpc = JSON.parse(await request.text());
+          rawText = await request.text();
+          if (rawText.length > 65_536) {
+            return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Body too large" } }, 413, request);
+          }
+          rpc = JSON.parse(rawText);
         } catch {
           return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, request);
         }
-        const id = rpc?.id ?? null;
-        const method = rpc?.method || "";
+        if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string") {
+          return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400, request);
+        }
+        const id = rpc.id ?? null;
+        const method = rpc.method;
         const manifest = buildMcpManifest("https://clausecover.pages.dev");
+        if (method === "notifications/initialized" || method === "notifications/cancelled") {
+          if (rpc.id === undefined) {
+            return new Response(null, { status: 202, headers: corsHeaders(request) });
+          }
+          return jsonRes({ jsonrpc: "2.0", id, result: {} }, 200, request);
+        }
+        if (method === "ping") {
+          return jsonRes({ jsonrpc: "2.0", id, result: {} }, 200, request);
+        }
         if (method === "initialize") {
           return jsonRes(
             {
@@ -516,63 +550,81 @@ export default {
         }
         if (method === "tools/call") {
           const toolName = rpc?.params?.name;
-          const args = rpc?.params?.arguments || {};
-          if (toolName === "resolve_ens_agent") {
-            const target = String(args.name || "actuary.clausecover.eth").trim().toLowerCase();
-            if (!ENS_NAME_RE.test(target) || target.length > 253) {
-              return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } }, 400, request);
-            }
-            const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients());
-            return jsonRes(
-              { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(resolved) }] } },
-              200,
-              request
-            );
+          const args =
+            rpc?.params?.arguments && typeof rpc.params.arguments === "object" && !Array.isArray(rpc.params.arguments)
+              ? rpc.params.arguments
+              : {};
+          if (typeof toolName !== "string") {
+            return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Tool name must be a string" } }, 400, request);
           }
-          if (toolName === "get_vault_status") {
-            const vaultEvm = hederaDep.policyVault.evmAddress;
-            const uwEvm = hederaDep.actors.underwriter.evmAddress;
-            const [gasTank, uwStats, hookLive] = await Promise.all([
-              hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
-              hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
-              readLiveV4HookState(sepoliaClient)
-            ]);
-            const snap = {
-              vaultContractId: hederaDep.policyVault.contractId,
-              activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure),
-              availableGasTankHbar: tinybarsToHbarStr(gasTank),
-              v4Hook: hookLive
-            };
-            return jsonRes(
-              { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(snap) }] } },
-              200,
-              request
-            );
-          }
-          if (toolName === "quote_clause") {
-            if (!allowLlmForIp(clientIp)) {
-              return jsonRes({ jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } }, 429, request);
+          try {
+            if (toolName === "resolve_ens_agent") {
+              if (args.name !== undefined && typeof args.name !== "string") {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name type" } }, 400, request);
+              }
+              const target = (args.name || "actuary.clausecover.eth").trim().toLowerCase();
+              if (!ENS_NAME_RE.test(target) || target.length > 253) {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } }, 400, request);
+              }
+              const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients());
+              return jsonRes(
+                { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(resolved) }] } },
+                200,
+                request
+              );
             }
-            const check = RfqSchema.safeParse(args);
-            if (!check.success) {
-              return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } }, 400, request);
+            if (toolName === "get_vault_status") {
+              const vaultEvm = hederaDep.policyVault.evmAddress;
+              const uwEvm = hederaDep.actors.underwriter.evmAddress;
+              const [gasTank, uwStats, hookLive] = await Promise.all([
+                hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
+                hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
+                readLiveV4HookState(sepoliaClient)
+              ]);
+              const snap = {
+                vaultContractId: hederaDep.policyVault.contractId,
+                activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure),
+                availableGasTankHbar: tinybarsToHbarStr(gasTank),
+                v4Hook: hookLive
+              };
+              return jsonRes(
+                { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(snap) }] } },
+                200,
+                request
+              );
             }
-            const ensOverrides = await resolveUnderwriterEnsOverrides().catch(() => null);
-            const rfq = await runUnderwriterRfq({
-              clauseText: check.data.clauseText,
-              payoutHbar: check.data.payoutHbar,
-              durationSec: check.data.durationSec,
-              allowedDomains: check.data.allowedDomains,
-              ensOverrides,
-              apiKey: env.OPENCODE_GO_API_KEY
-            });
-            return jsonRes(
-              { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(rfq) }] } },
-              200,
-              request
-            );
+            if (toolName === "quote_clause") {
+              if (!allowLlmForIp(clientIp)) {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } }, 429, request);
+              }
+              let check;
+              try {
+                check = RfqSchema.safeParse(args);
+              } catch {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } }, 400, request);
+              }
+              if (!check.success) {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } }, 400, request);
+              }
+              const ensOverrides = await resolveUnderwriterEnsOverrides().catch(() => null);
+              const rfq = await runUnderwriterRfq({
+                clauseText: check.data.clauseText,
+                payoutHbar: check.data.payoutHbar,
+                durationSec: check.data.durationSec,
+                allowedDomains: check.data.allowedDomains,
+                ensOverrides,
+                apiKey: env.OPENCODE_GO_API_KEY
+              });
+              return jsonRes(
+                { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(rfq) }] } },
+                200,
+                request
+              );
+            }
+            return jsonRes({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } }, 404, request);
+          } catch (toolErr) {
+            return jsonRes({ jsonrpc: "2.0", id, error: { code: -32603, message: toolErr?.message || "MCP tool error" } }, 502, request);
           }
-          return jsonRes({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } }, 404, request);
         }
         return jsonRes({ jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported method: ${method}` } }, 400, request);
       }
@@ -684,7 +736,7 @@ export default {
           {
             ok: true,
             service: "ClauseCover Cloudflare Pages Full-Stack Engine",
-            version: "2.0.0",
+            version: "2.2.0",
             hedera: hederaDep,
             sepolia: sepoliaDep,
             sepoliaEns: sepoliaEnsDep,
@@ -715,12 +767,20 @@ export default {
       // =====================================================================
       if (pathname === "/api/hcs/messages" && request.method === "GET") {
         const topicId = hederaDep.hcsTopic.topicId;
-        const messages = await fetchHcsMessages(topicId, 20);
-        return jsonRes(
-          { ok: true, topicId, hashscanTopicUrl: `${HASHSCAN_BASE}/topic/${topicId}`, messages },
-          200,
-          request
-        );
+        try {
+          const messages = await fetchHcsMessages(topicId, 20);
+          return jsonRes(
+            { ok: true, topicId, hashscanTopicUrl: `${HASHSCAN_BASE}/topic/${topicId}`, messages },
+            200,
+            request
+          );
+        } catch (err) {
+          return jsonRes(
+            { ok: false, topicId, hashscanTopicUrl: `${HASHSCAN_BASE}/topic/${topicId}`, messages: [], error: err.message },
+            502,
+            request
+          );
+        }
       }
 
       // =====================================================================
@@ -761,6 +821,8 @@ export default {
       // POST /api/rfq (Load-Bearing ENSv2 + Live Snapshot + SaucerSwap V2 + Zod)
       // =====================================================================
       if (pathname === "/api/rfq" && request.method === "POST") {
+        const guardErr = checkMutationGuard(request);
+        if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         if (!allowLlmForIp(clientIp)) {
           return jsonRes({ ok: false, error: "Rate limit exceeded (max 20 RFQs/min per IP)" }, 429, request);
         }
@@ -824,7 +886,7 @@ export default {
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, BindSchema);
         if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
-        if (!allowOnchainWrite()) {
+        if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
         const {
@@ -878,6 +940,7 @@ export default {
         const deskAgentMap = { actuary: 267n, quant: 268n, contrarian: 269n };
         const winningAgentId = deskAgentMap[winningDeskId] || 267n;
 
+        recordOnchainWrite();
         const bindTx = await walletHedera.writeContract({
           address: vaultEvm,
           abi: POLICY_VAULT_ABI,
@@ -951,7 +1014,7 @@ export default {
           clauseText: canonicalObj.clauseText,
           allowedDomains: canonicalObj.allowedDomains,
           clauseHash,
-          ensPolicyName: ensSubnameProof?.ensName || predictedEnsName,
+          ensPolicyName: ensSubnameProof?.ensName || `policy-${policyId}.clausecover.eth`,
           ensSubnameProof,
           winningDeskId,
           winningDesk: winningDeskName,
@@ -971,6 +1034,8 @@ export default {
       // POST /api/tribunal/evaluate (Live HTTPS Fetch OR Sandbox + Auto v4 Surge!)
       // =====================================================================
       if (pathname === "/api/tribunal/evaluate" && request.method === "POST") {
+        const guardErr = checkMutationGuard(request);
+        if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         if (!allowLlmForIp(clientIp)) {
           return jsonRes({ ok: false, error: "Rate limit exceeded (max 20 tribunal runs/min per IP)" }, 429, request);
         }
@@ -996,18 +1061,29 @@ export default {
         let effectiveSourceText = rawSourceText;
         let liveFetchProof = null;
         if (fetchMode === "live") {
-          const fetched = await fetchLivePrimarySource({
-            sourceUrl,
-            allowedDomains: canonicalObj.allowedDomains,
-            snapshotProposalId
-          });
-          effectiveSourceUrl = fetched.sourceUrl;
-          effectiveSourceText = fetched.rawSourceText;
-          liveFetchProof = {
-            tlsFetched: true,
-            fetchedAt: fetched.fetchedAt,
-            sourceSha256: fetched.sourceSha256
-          };
+          if (isAllowedSourceUrl(sourceUrl, canonicalObj.allowedDomains)) {
+            try {
+              const fetched = await fetchLivePrimarySource({
+                sourceUrl,
+                allowedDomains: canonicalObj.allowedDomains,
+                snapshotProposalId
+              });
+              effectiveSourceUrl = fetched.sourceUrl;
+              effectiveSourceText = fetched.rawSourceText;
+              liveFetchProof = {
+                tlsFetched: true,
+                fetchedAt: fetched.fetchedAt,
+                sourceSha256: fetched.sourceSha256,
+                graphqlEndpoint: fetched.graphqlEndpoint || null
+              };
+            } catch (fetchErr) {
+              const msg = fetchErr?.message || "Live source fetch failed";
+              const isClientBlock = /allowlist|ssrf|redirect|not found/i.test(msg);
+              return jsonRes({ ok: false, error: msg }, isClientBlock ? 400 : 502, request);
+            }
+          } else {
+            effectiveSourceText = rawSourceText || "(Blocked before live fetch: domain not in policy allowlist)";
+          }
         } else if (!effectiveSourceText.trim()) {
           return jsonRes({ ok: false, error: "rawSourceText is required in sandbox mode" }, 400, request);
         }
@@ -1028,7 +1104,7 @@ export default {
         // 1. On-chain Hedera PolicyVaultV2 settlement ONLY for sandbox policies #6+ whose on-chain clauseHash matches!
         // (Protects pre-registered Flagship Policy #3 and Judging-Week Active Policy #5 from accidental sandbox overwrite)
         if (executeOnChain && evaluation.quorumMet && policyId >= 6 && env.DEPLOYER_PRIVATE_KEY) {
-          if (!allowOnchainWrite()) {
+          if (!canWriteOnchain()) {
             onchainSettlement = { error: "Hourly testnet write budget reached" };
           } else {
             try {
@@ -1057,6 +1133,7 @@ export default {
                   error: `Canonical clauseHash mismatch; refusing to attest. Bound=${onchainPol.clauseHash.slice(0, 14)}... vs Submitted=${clauseHash.slice(0, 14)}...`
                 };
               } else {
+                recordOnchainWrite();
                 const labKeys = [env.LAB_A_PRIVATE_KEY, env.LAB_B_PRIVATE_KEY, env.LAB_C_PRIVATE_KEY];
                 const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
                 const attestationTxs = [];
@@ -1160,8 +1237,8 @@ export default {
           };
         }
 
-        // 2. CLOSED CROSS-CHAIN LOOP: Auto-relay the exact 2 signing labs' EIP-712 signatures to Sepolia Uniswap v4 Hook!
-        if (relayV4Shield && evaluation.quorumMet && env.DEPLOYER_PRIVATE_KEY && allowOnchainWrite()) {
+        // 2. CLOSED CROSS-CHAIN LOOP: Auto-relay 2-of-3 EIP-712 signatures to Sepolia v4 Hook ONLY on live TLS-fetched evidence!
+        if (relayV4Shield && fetchMode === "live" && evaluation.quorumMet && env.DEPLOYER_PRIVATE_KEY && canWriteOnchain()) {
           try {
             const labKeys = [env.LAB_A_PRIVATE_KEY, env.LAB_B_PRIVATE_KEY, env.LAB_C_PRIVATE_KEY];
             const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
@@ -1177,10 +1254,16 @@ export default {
                 deployerKey: env.DEPLOYER_PRIVATE_KEY,
                 expectedClauseHash: clauseHash
               });
+              if (!v4ShieldAutoSurge?.skipped) recordOnchainWrite();
             }
           } catch (e) {
             v4ShieldAutoSurge = { error: e.message };
           }
+        } else if (relayV4Shield && fetchMode !== "live" && evaluation.quorumMet) {
+          v4ShieldAutoSurge = {
+            skipped: true,
+            reason: "Auto-relay to Sepolia Uniswap v4 requires live server TLS fetch mode (use Tab 03 controls for sandbox regime tests)."
+          };
         }
 
         return jsonRes(
@@ -1209,7 +1292,7 @@ export default {
         const parsed = await parseJsonBody(request, AgentHedgeSchema);
         if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         const executeSwap = parsed.data.executeSwap;
-        if (executeSwap && !allowOnchainWrite()) {
+        if (executeSwap && !canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
 
@@ -1230,6 +1313,7 @@ export default {
           deployerPrivateKey: env.DEPLOYER_PRIVATE_KEY || null,
           apiKey: env.OPENCODE_GO_API_KEY
         });
+        if (result.execution?.executed) recordOnchainWrite();
         return jsonRes({ ok: true, ...result }, 200, request);
       }
 
@@ -1241,7 +1325,7 @@ export default {
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, V4SurgeSchema);
         if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
-        if (!allowOnchainWrite()) {
+        if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
         const { targetState } = parsed.data;
@@ -1265,6 +1349,7 @@ export default {
         if (res.skipped) {
           return jsonRes({ ok: true, alreadyInState: true, ...res }, 200, request);
         }
+        recordOnchainWrite();
         return jsonRes({ ok: true, ...res }, 200, request);
       }
 
@@ -1276,7 +1361,7 @@ export default {
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, V4SwapSchema);
         if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
-        if (!allowOnchainWrite()) {
+        if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
         const { direction, amountInTokens } = parsed.data;
@@ -1304,6 +1389,7 @@ export default {
         const minOutWei = (amountInWei * 85n) / 100n; // 15% conservative test bound (slippage protected!)
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
 
+        recordOnchainWrite();
         const txHash = await walletClient.writeContract({
           address: routerAddr,
           abi: CLAUSECOVER_V4_ROUTER_ABI,

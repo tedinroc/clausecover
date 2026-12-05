@@ -12,8 +12,9 @@ import {
   Hbar,
   Timestamp
 } from "@hiero-ledger/sdk";
-import { encodeFunctionData, createPublicClient, createWalletClient, http, parseAbi } from "viem";
+import { encodeFunctionData, createPublicClient, createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { POLICY_VAULT_V2_ABI } from "../core/abis.mjs";
 
 export const HEDERA_TESTNET_CHAIN = {
   id: 296,
@@ -29,19 +30,7 @@ export const SAUCERSWAP_V2_ROUTER_TESTNET = "0.0.1414040";
 export const SAUCERSWAP_USDC_DAI_POOL_TESTNET = "0.0.2661063";
 export const SAUCERSWAP_HBAR_SAUCE_POOL_TESTNET = "0.0.2661057";
 
-export const POLICY_VAULT_ABI = parseAbi([
-  "function bindPolicy(bytes32 clauseHash, string ensPolicyName, address buyer, address underwriter, uint256 underwriterAgentId, address triggerAccount, uint256 payoutAmount, uint256 premiumPaid, uint64 expiry, bool autoScheduleExpiry) payable returns (uint256 policyId)",
-  "function recordLabAttestation(uint256 policyId, bool triggered, bytes32 evidenceHash, uint64 hcsSequence)",
-  "function executePayout(uint256 policyId)",
-  "function executePayoutWithUnderwriterSig(uint256 policyId, bytes underwriterSig)",
-  "function expirePolicy(uint256 policyId)",
-  "function nextPolicyId() view returns (uint256)",
-  "function protocolFeesAccrued() view returns (uint256)",
-  "function availableGasTank() view returns (uint256)",
-  "function getPolicy(uint256 policyId) view returns ((uint256 id, bytes32 clauseHash, string ensPolicyName, address buyer, address underwriter, uint256 underwriterAgentId, address triggerAccount, uint256 payoutAmount, uint256 premiumPaid, uint256 protocolFee, uint64 createdAt, uint64 expiry, uint64 refundAfter, uint8 status, address expiryScheduleAddress, uint8 triggerAttestations, uint8 rejectAttestations))",
-  "function getAttestation(uint256 policyId, address labAddress) view returns ((bool submitted, bool triggered, bytes32 evidenceHash, uint64 hcsSequence, uint64 timestamp))",
-  "function getUnderwriterStats(address underwriter) view returns ((uint256 policiesBound, uint256 totalCollateralLocked, uint256 totalPremiumsEarned, uint256 totalPayoutsMade, uint256 activeExposure))"
-]);
+export const POLICY_VAULT_ABI = POLICY_VAULT_V2_ABI;
 
 /** Converts human HBAR amount (e.g. 0.5) to Hedera EVM msg.value tinybars (1 HBAR = 1e8 tinybars). */
 export function hbarToTinybars(hbarAmount) {

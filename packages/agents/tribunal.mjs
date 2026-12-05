@@ -156,7 +156,7 @@ export async function evaluateClaimTribunal({
           provider: labMeta.provider,
           systemPrompt,
           userPrompt,
-          sessionId: `clausecover-tribunal-${policyId}-${labMeta.id}`,
+          sessionId: `clausecover-tribunal-${policyId}-${labMeta.id}-${crypto.randomUUID().slice(0, 8)}`,
           apiKey,
           maxTokens: 2048
         });

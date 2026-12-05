@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import { callFrontierModel } from "./llm-gateway.mjs";
+import { detectPromptInjection } from "../core/index.mjs";
 
 export const UNDERWRITER_DESKS = [
   {
@@ -98,6 +99,42 @@ export async function runUnderwriterRfq({
   const safeDuration = Number(durationSec);
   const durationHours = (safeDuration / 3600).toFixed(1);
   const nonceTag = `untrusted_${crypto.randomBytes(6).toString("hex")}`;
+
+  // Screen untrusted RFQ clauseText against prompt-injection directives before calling underwriter LLMs
+  const clauseInjection = detectPromptInjection(clauseText);
+  if (clauseInjection.detected) {
+    const blockedQuotes = UNDERWRITER_DESKS.map((desk) => ({
+      deskId: desk.id,
+      deskName: desk.name,
+      ensName: desk.ensName,
+      erc8004AgentId: desk.erc8004AgentId,
+      lab: desk.lab,
+      model: desk.model,
+      riskLoadingMultiplier: desk.riskLoadingMultiplier,
+      ensRiskLoadingApplied: false,
+      ensResolvedAddress: null,
+      ensVerifiedOnChain: false,
+      decision: "DECLINE",
+      verifiabilityScore: 0,
+      estimatedProbability: 0,
+      premiumRateBps: 0,
+      premiumHbar: 0,
+      formulaSummary: "blocked: prompt injection",
+      rationale: `Deterministic pre-screen rejected prompt-injection directive in clause text: ${clauseInjection.patterns.slice(0, 3).join(", ")}`,
+      latencyMs: 0
+    }));
+    return {
+      quotedAt: new Date().toISOString(),
+      payoutHbar: safePayout,
+      durationSec: safeDuration,
+      blockedPromptInjection: true,
+      injectionPatterns: clauseInjection.patterns,
+      quotes: blockedQuotes,
+      winningQuote: null,
+      spreadBps: 0,
+      marketStatus: "DECLINED_PROMPT_INJECTION"
+    };
+  }
 
   const userPrompt = [
     `=== INCOMING PARAMETRIC PROTECTION RFQ ===`,

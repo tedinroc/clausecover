@@ -43,17 +43,17 @@ sequenceDiagram
 
 1. **Code Gates Around the AI Tribunal (`packages/core/index.mjs`, `packages/agents/tribunal.mjs`):**
    - Fail-closed HTTPS domain allowlist (rejects empty allowlists, plain HTTP, IPv4/IPv6 literals, non-443 ports, userinfo, and HTTP redirects) plus a 64 KB streaming body cap on live server fetches.
-   - Unicode `NFKC` normalization, invisible/variation-selector/tag smuggling detection, Cyrillic/Greek homoglyph folding, leetspeak folding, and per-request random nonce XML tags (`<untrusted_source_<hex>>`).
-   - Deterministic gate failures short-circuit before calling paid LLMs. On live model runs, any single lab flagging injection vetoes quorum, and triggered verdicts must include a verbatim substring copied from the source text.
+   - Unicode `NFKD` diacritic stripping + `NFKC` normalization, malicious tag/bidi/zero-width smuggling detection (excluding standard emoji variation selectors to prevent false-positive payout denial), Cyrillic/Greek homoglyph folding, leetspeak/Markdown-split/Base64 screening, and per-request random nonce XML tags (`<untrusted_source_<hex>>`).
+   - Deterministic gate failures short-circuit before calling paid LLMs. On live model runs, any single lab flagging injection vetoes quorum, and triggered verdicts must include a verbatim substring copied from the source text (rejecting negation-cropped quotes).
 2. **Uniswap v4 Directional LVR Hook & Scoped Router (`ClauseCoverHook.sol`, `ClauseCoverV4Router.sol`):**
    - Toxic dump swaps (`zeroForOne == toxicZeroForOne`) pay up to `1.50%`, while counter-flow arbitrage restoring the peg stays at `0.05%`.
-   - `beforeSwap` reads one packed storage slot (`~29.8k` avg gas, range `29,582-30,207`, 0 SSTOREs verified with Foundry `vm.record()`).
+   - `beforeSwap` reads one packed storage slot with 0 SSTOREs verified via Foundry `vm.record()` (`~29.8k` Foundry `--gas-report` avg including 21k intrinsic tx gas; ~4-8k net hook overhead inside `PoolManager`).
    - Automatic 24h TTL decay (`surgeExpiresAt`), immutable one-time `bindPoolClause`, monotonic `hcsSequence`, and fork-safe `DOMAIN_SEPARATOR()`.
    - `ClauseCoverV4Router` scopes LP position salts by caller (`keccak256(abi.encode(msg.sender, userSalt))`), splits `addLiquidity` / `removeLiquidity`, and enforces `deadline` and `minAmountOut`.
 3. **Hedera EVM, `PolicyVaultV2.sol`, and Autonomous Treasury Hedge Agent:**
    - Live and Sourcify-verified (`exact_match`) on Hedera Testnet at [`0.0.11742244`](https://hashscan.io/testnet/contract/0.0.11742244). During v1 testing, HIP-1215 (`0x16b`) fired when EVM `block.timestamp` was still `T-1s` (block start). `PolicyVaultV2` fixes this with a `+3s` buffer past a 10s grace window, proving native keeperless auto-expiry on schedule `0.0.11743003` (`triggeredByHssSelfCall = true`, 0 fallback tx).
    - Removes the v1 `scheduleExecutor` EOA path in favor of native `triggerAccount` nested `KeyList` schedules and EIP-712 `UnderwriterPayoutPreAuth`, isolates a dedicated gas tank (`availableGasTank()`), freezes `policyLabs` per policy by `address`, allows `NOT_TRIGGERED -> TRIGGERED` upgrades, and uses pull-fallback settlement (`claimableBalances`) so reverting receivers cannot brick expiry refunds.
-   - Autonomous Hedera Treasury Hedge Agent (`packages/agents/treasury-hedge.mjs`, `POST /api/hedera/agent-hedge`) reads live `activeExposure`, `availableGasTank`, and SaucerSwap V2 `slot0` liquidity, reasons via AI whether to `HEDGE` or `HOLD`, enforces a hard `<= 0.02 HBAR` per-call guardrail, and executes real swaps on SaucerSwap V2 Router `0.0.1414040`.
+   - Autonomous Hedera Treasury Hedge Agent (`packages/agents/treasury-hedge.mjs`, `POST /api/hedera/agent-hedge`) reads live `activeExposure`, `availableGasTank`, Hedera Mirror Node SAUCE (`0.0.1183558`) & HBAR inventory balances, and live SaucerSwap V2 `USDC/DAI` peg deviation & `WHBAR/SAUCE` `slot0` liquidity. It computes the live hedge ratio against a dynamic target band (`25%-50%`), reasons via AI across `HEDGE` / `HOLD` / `DE_RISK_HOLD` (enforcing a hard `<= 0.02 HBAR` per-call cap, spot-anchored slippage sanity check, and over-hedged circuit breaker), executes bounded swaps on Router `0.0.1414040`, and logs autonomous decisions to HCS `0.0.11732235`.
 
 ---
 
@@ -66,11 +66,11 @@ sequenceDiagram
   - **Actuary Vault (`#267`)** [`0x731b8d54...`](https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96) · **QuantDesk Pricer (`#268`)** [`0x58cda584...`](https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9) · **EventDesk Contrarian (`#269`)** [`0x9b3416cd...`](https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3)
 - **Live SaucerSwap V2 Swaps + Autonomous Hedge Agent (`0.0.1414040`):**
   - **Proof #4 (`Treasury Hedge Swap`):** Swapped **`0.10 HBAR -> +4.9111 SAUCE`** via SwapRouter `0.0.1414040` (`exactInput`) · Tx [`0x8c6607f2...`](https://hashscan.io/testnet/transaction/0x8c6607f2e119cbd6e6a6189d532ef3d66e625b7720258678fef56c66278e066f) · HCS Seq `#13`
-  - **Live Autonomous AI Hedge Execution (`POST /api/hedera/agent-hedge`):** `Anthropic claude-haiku-5-5` evaluated live `0.4500 HBAR` exposure + SaucerSwap V2 `0.0.2661057` spot (`46.0215`) and autonomously swapped **`0.0150 HBAR -> ~0.6883 SAUCE`** (`200 bps` slippage guard) · Tx [`0xe15db868...`](https://hashscan.io/testnet/transaction/0xe15db868260730f6fa4b7aade37b68c924a3d8991fec645a81807a75228d62a4)
+  - **Live Autonomous AI Hedge Execution (`POST /api/hedera/agent-hedge`):** `Anthropic claude-haiku-5-5` evaluated live `0.4500 HBAR` exposure, Mirror Node SAUCE inventory, and SaucerSwap V2 `0.0.2661057` spot, autonomously executing **`0.0200 HBAR -> 1.0161 SAUCE`** (`100 bps` slippage guard) · Tx [`0x44565189...`](https://hashscan.io/testnet/transaction/0x445651895e228891904fa1e335920daeeae8151cfd4168fbe202621a19ba4b28) · HCS Seq `#16` (plus prior run [`0xe15db868...`](https://hashscan.io/testnet/transaction/0xe15db868260730f6fa4b7aade37b68c924a3d8991fec645a81807a75228d62a4))
   - Live Pool Feeds: USDC/DAI [`0.0.2661063`](https://hashscan.io/testnet/contract/0.0.2661063) & WHBAR/SAUCE [`0.0.2661057`](https://hashscan.io/testnet/contract/0.0.2661057)
 - **Proof #1 (`KEYLIST ONLY · PAID_OUT`, Policy #4, `+0.20 HBAR` via nested `KeyList` `triggerAccount`):** Schedule [`0.0.11743025`](https://hashscan.io/testnet/schedule/0.0.11743025) · Trigger [`0.0.11743020`](https://hashscan.io/testnet/account/0.0.11743020) · Executed `1796462340.268985105`
 - **Proof #2 (`PURE HIP-1215 EXPIRED_REFUNDED`, Policy #2: `triggeredByHssSelfCall = true`, 0 fallback tx):** Schedule [`0.0.11743003`](https://hashscan.io/testnet/schedule/0.0.11743003) · Executed natively by Hedera consensus at `1796462277.060323208`
-- **Proof #3 (`Pre-Registered Flagship`: Ampleforth DAO vote closing Sun Dec 6, 2026 15:58 UTC):** Policy #3 · Schedule [`0.0.11743019`](https://hashscan.io/testnet/schedule/0.0.11743019) · Trigger [`0.0.11743017`](https://hashscan.io/testnet/account/0.0.11743017) · HCS Seq `#10`
+- **Proof #3 (`Pre-Registered Flagship`: Ampleforth DAO vote scheduled close Sun Dec 6, 2026 15:58 UTC):** Policy #3 · Schedule [`0.0.11743019`](https://hashscan.io/testnet/schedule/0.0.11743019) · Trigger [`0.0.11743017`](https://hashscan.io/testnet/account/0.0.11743017) · HCS Seq `#10`
 - **Proof #5 (`ACTIVE Multi-Day Depeg Cover`, expires Dec 14, 2026 18:00 UTC):** Policy #5 (`0.25 HBAR` collateral) · Schedule [`0.0.11747311`](https://hashscan.io/testnet/schedule/0.0.11747311) · Trigger [`0.0.11747307`](https://hashscan.io/testnet/account/0.0.11747307) · HCS Seq `#15`
 
 ### 2. Ethereum Sepolia Official Uniswap v4 (`chainId 11155111` · [`deployments/sepolia-v4.json`](deployments/sepolia-v4.json))
@@ -94,8 +94,8 @@ sequenceDiagram
 - **All Four Official ENSIP Agent Standards Implemented On-Chain:**
   - **ENSIP-25 (Bidirectional ERC-7930 <-> ERC-8004, `tx 0xc0fe191e...`):** Stores ERC-7930 hex `agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][267/268/269] = "1"` and live `agent.risk_loading` (`1.45` / `1.18` / `1.08`) read during RFQ pricing. Hedera ERC-8004 `tokenURI(267/268/269)` points back to `/api/agents/{desk}/registration.json`, completing bidirectional verification.
   - **ENSIP-26 (Live MCP & A2A Discovery, `tx 0x72ef0cf7...`):** Publishes `agent-context`, `agent-endpoint[mcp]` -> `https://clausecover.pages.dev/api/mcp` (live JSON-RPC 2.0 MCP server returning HTTP 200), and `agent-endpoint[a2a]` -> `https://clausecover.pages.dev/.well-known/agent.json` + `/api/agents/{desk}/a2a.json` (HTTP 200 A2A AgentCards).
-  - **ENSIP-28 (Signed Operated Accounts Consent, `tx 0x72ef0cf7...`):** Publishes `accounts-chains`, `accounts[296]`, `accounts[11155111]`, and EIP-712 `Consent` proofs via ENSIP-24 `setData` verified against Sepolia domain separator `0x0e8de794261382cbb6e04b05bebc36d7e32e3461ee7f992d81fb7236a1419cd6`.
-  - **ENSIP-31 (Payment Preferences, `tx 0x72ef0cf7...`):** Publishes ERC-7930 `payment-preference` (`0x00010000020128000001000003aa36a700`: Hedera Testnet native HBAR + Sepolia native ETH) via ENSIP-24 `setData`.
+  - **ENSIP-28 (Live Verified Signed Consent, `tx 0x72ef0cf7...`):** Publishes `accounts-chains`, `accounts[296]`, `accounts[11155111]`, and EIP-712 `Consent` proofs via ENSIP-24 `setData` verified at runtime via `verifyTypedData` against Sepolia domain separator `0x0e8de794261382cbb6e04b05bebc36d7e32e3461ee7f992d81fb7236a1419cd6`.
+  - **ENSIP-31 (Fail-Closed Parsed Payment Preferences, `tx 0x72ef0cf7...`):** Publishes ERC-7930 `payment-preference` (`0x00010000020128000001000003aa36a700`: Hedera Testnet native HBAR + Sepolia native ETH) via ENSIP-24 `setData` and decodes it fail-closed in `packages/ens/index.mjs`.
 - **Least-Privilege ENSv2 Enhanced Access Control (EAC):**
   - `PermissionedResolver.grantSetterRoles` (`tx 0x5a130ab7...`) delegates ONLY key-scoped `ROLE_SET_TEXT` (`agent.eac_heartbeat` / `agent.risk_loading`) to each desk wallet without root admin access.
   - Non-deployer agent `actuary` (`0x9838...`) executed its own on-chain `setText` update (`tx 0x21cfbf23...`), while simulation verified that attempting to edit an ungranted key (`agent-endpoint[mcp]`) reverts.
@@ -104,9 +104,13 @@ sequenceDiagram
 
 ---
 
-## Fee Model & Execution Rails
+## Fee Model, Execution Rails & Security Custody Boundary
 - **Origination fee (`PROTOCOL_FEE_BPS = 50`, `0.50%`):** A full policy lifecycle on Hedera (nested `KeyList` account creation, `bindPolicy` with `0x16b` HIP-1215 expiry, HCS attestations, and `ScheduleSign` settlement) costs fixed USD fees under `$0.003` (`~0.04 HBAR`). Small-ticket and short-window parametric cover stays viable where L1 Ethereum gas would eat the premium.
 - **Two settlement paths:** Running locally (`npm start` -> `packages/app/server.mjs`) executes Path A native Hedera `AccountCreate` nested `KeyList` schedules and HCS writes. The hosted Cloudflare Pages demo (`https://clausecover.pages.dev`) settles sandbox policies (`#6+`) via Path B `PolicyVaultV2.executePayoutWithUnderwriterSig` (EIP-712 `UnderwriterPayoutPreAuth`, verified on Hedera `chainId 296`), since `@hiero-ledger/sdk` gRPC requires Node.
+- **Sandbox custody boundary & production roadmap (transparent threat model):**
+  - *Hosted zero-wallet testnet sandbox:* For one-click judging without wallet setup, the Cloudflare Pages Worker co-locates the testnet sandbox deployer, underwriter, and 3 lab keys. Production splits each tribunal lab key into independent enclave/operator signers and keeps underwriter margin keys separate from buyer deposits via EIP-712 underwriter-signed quotes and pooled margin accounts.
+  - *Contract hardening roadmap (post-hackathon v3):* Enforce a minimum non-zero fee floor (`MIN_PREMIUM_TINYBARS >= 200`), per-schedule HIP-1215 gas liability accounting (`reservedScheduleGas`) inside `availableGasTank()`, on-chain `erc8004Registry` ownership checks in `PolicyVaultV2`, immutable per-pool `poolLabs` snapshots + smooth linear TTL decay in `ClauseCoverHook`, and `maxAmountIn` + zero-delta `collectFees` in `ClauseCoverV4Router`.
+  - *HCS audit-tape note:* Early HCS messages `#8-#12` were recorded during initial PolicyVaultV2 bring-up using earlier gateway model IDs (`kimi-k2.5` / `glm-5`) before upgrading all live desks and tribunal labs to `Anthropic claude-haiku-5-5`, `OpenAI gpt-5.6-luna`, and `DeepSeek deepseek-v4.1-flash` (logged from HCS `#14` onward).
 
 ### UI Screenshots (4 Languages, Desktop & Mobile)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
@@ -128,10 +132,10 @@ npm install
 # 2. Run all 19 Foundry unit & fuzz tests (PolicyVaultV2 + ClauseCoverHook v2 + ClauseCoverV4Router v2)
 npm run test:contracts
 
-# 3. Copy .env.example -> .env and start the local full-stack desk (http://localhost:4030)
+# 3. Copy .env.example -> .env and start the local full-stack desk (http://127.0.0.1:4030)
 npm start
 
-# 4. Run the full live end-to-end & red-team security verification suite (requires OPENCODE_GO_API_KEY in .env)
+# 4. Run the full 36-assertion live end-to-end & red-team security verification suite (requires OPENCODE_GO_API_KEY in .env)
 npm run verify:e2e
 ```
 

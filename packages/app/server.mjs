@@ -26,6 +26,7 @@ import {
   fetchSnapshotProposal,
   fetchLivePrimarySource,
   fetchSaucerSwapV2Telemetry,
+  isAllowedSourceUrl,
   DEFAULT_PRESET_CLAUSES,
   FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
   normalizePrivateKey
@@ -113,12 +114,23 @@ const DOMAIN_TOKEN_SCHEMA = z
 const ipLlmTimestamps = new Map();
 function allowLlmForIp(ip) {
   const now = Date.now();
+  if (ipLlmTimestamps.size > 512) {
+    for (const [k, v] of ipLlmTimestamps.entries()) {
+      if (!v.length || now - v[v.length - 1] > 60_000) ipLlmTimestamps.delete(k);
+    }
+  }
   const arr = (ipLlmTimestamps.get(ip) || []).filter((t) => now - t < 60_000);
   if (arr.length >= 25) return false;
   arr.push(now);
   ipLlmTimestamps.set(ip, arr);
   return true;
 }
+
+const safeNumber = () =>
+  z.preprocess(
+    (v) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN),
+    z.number().finite()
+  );
 
 function hasRealPrivateKey(val) {
   const s = String(val || "").trim().replace(/^0x/i, "");
@@ -131,26 +143,26 @@ function hasRealHederaAccount(val) {
 
 const RfqSchema = z.object({
   clauseText: z.string().trim().min(15).max(2000),
-  payoutHbar: z.coerce.number().finite().min(0.1).max(0.5).default(0.25),
-  durationSec: z.coerce.number().int().min(60).max(604_800).default(86_400),
+  payoutHbar: safeNumber().pipe(z.number().min(0.1).max(0.5)).optional().default(0.25),
+  durationSec: safeNumber().pipe(z.number().int().min(60).max(604_800)).optional().default(86_400),
   allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
   snapshotProposalId: z.string().trim().max(128).nullable().optional()
 });
 
 const BindSchema = z.object({
   clauseText: z.string().trim().min(15).max(2000),
-  payoutHbar: z.coerce.number().finite().min(0.1).max(0.5),
-  premiumHbar: z.coerce.number().finite().positive().max(0.45),
-  premiumRateBps: z.coerce.number().finite().min(100).max(8800).optional(),
-  durationSec: z.coerce.number().int().min(60).max(604_800).default(3600),
-  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
+  payoutHbar: safeNumber().pipe(z.number().min(0.1).max(0.5)),
+  premiumHbar: safeNumber().pipe(z.number().positive().max(0.45)),
+  premiumRateBps: safeNumber().pipe(z.number().min(100).max(8800)).optional(),
+  durationSec: safeNumber().pipe(z.number().int().min(60).max(604_800)).optional().default(3600),
+  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).min(1).max(12),
   winningDeskId: z.string().trim().max(64).optional().default("actuary"),
   winningDeskName: z.string().trim().max(128).optional().default("AI Underwriter"),
   mintEnsSubname: z.boolean().optional().default(true)
 });
 
 const TribunalSchema = z.object({
-  policyId: z.coerce.number().int().min(1).max(10_000).default(3),
+  policyId: safeNumber().pipe(z.number().int().min(1).max(10_000)).optional().default(3),
   clauseText: z.string().trim().min(10).max(2000),
   allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).min(1).max(12),
   sourceUrl: z.string().trim().url().max(512),
@@ -161,10 +173,10 @@ const TribunalSchema = z.object({
   relayV4Shield: z.boolean().optional().default(false)
 });
 
-const V4SurgeSchema = z.object({ targetState: z.coerce.number().int().min(0).max(2) });
+const V4SurgeSchema = z.object({ targetState: safeNumber().pipe(z.number().int().min(0).max(2)) });
 const V4SwapSchema = z.object({
   direction: z.enum(["toxic", "counterflow"]).optional().default("toxic"),
-  amountInTokens: z.coerce.number().finite().min(1).max(25).optional().default(25)
+  amountInTokens: safeNumber().pipe(z.number().min(1).max(25)).optional().default(25)
 });
 const AgentHedgeSchema = z.object({ executeSwap: z.boolean().optional().default(true) });
 const ENS_NAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -211,18 +223,24 @@ function checkLocalMutationGuard(req) {
   return null;
 }
 
-function readBody(req) {
+function readBody(req, maxBytes = 131_072) {
   return new Promise((resolve, reject) => {
-    let data = "";
+    const chunks = [];
+    let total = 0;
     let aborted = false;
     req.on("data", (chunk) => {
       if (aborted) return;
-      data += chunk;
-      if (data.length > 500_000) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
         aborted = true;
         req.destroy();
-        reject(new Error("Payload too large"));
+        const err = new Error("Payload too large");
+        err.statusCode = 413;
+        reject(err);
+        return;
       }
+      chunks.push(buf);
     });
     req.on("error", (err) => {
       if (!aborted) reject(err);
@@ -230,12 +248,23 @@ function readBody(req) {
     req.on("end", () => {
       if (aborted) return;
       try {
-        resolve(data ? JSON.parse(data) : {});
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(text ? JSON.parse(text) : {});
       } catch {
-        reject(new Error("Invalid JSON body"));
+        const err = new Error("Invalid JSON body");
+        err.statusCode = 400;
+        reject(err);
       }
     });
   });
+}
+
+function safeValidate(schema, raw) {
+  try {
+    return schema.safeParse(raw);
+  } catch {
+    return { success: false, error: { issues: [{ message: "Invalid payload types" }] } };
+  }
 }
 
 async function readLiveV4HookState(sepoliaDep) {
@@ -376,23 +405,42 @@ const server = http.createServer(async (req, res) => {
     const sepoliaEnsDep = readJsonSafe(path.join(ROOT, "deployments/sepolia-ens.json"));
 
     const appBaseUrl = process.env.PUBLIC_APP_URL || "https://clausecover.pages.dev";
-    if (pathname === "/.well-known/agent.json" && req.method === "GET") {
+    if ((pathname === "/.well-known/agent.json" || pathname === "/.well-known/agent-card.json") && (req.method === "GET" || req.method === "HEAD")) {
       return sendJson(res, 200, buildRootA2aAgentCard(appBaseUrl));
     }
     const a2aMatch = pathname.match(/^\/api\/agents\/([a-z0-9-]+)\/a2a\.json$/i);
-    if (a2aMatch && req.method === "GET") {
+    if (a2aMatch && (req.method === "GET" || req.method === "HEAD")) {
       const card = buildDeskA2aAgentCard(a2aMatch[1].toLowerCase(), appBaseUrl);
       if (!card) return sendJson(res, 404, { ok: false, error: "Unknown agent desk" });
       return sendJson(res, 200, card);
     }
-    if (pathname === "/api/mcp" && req.method === "GET") {
+    if (pathname === "/api/mcp" && (req.method === "GET" || req.method === "HEAD")) {
       return sendJson(res, 200, buildMcpManifest(appBaseUrl));
     }
     if (pathname === "/api/mcp" && req.method === "POST") {
-      const rpc = await readBody(req);
-      const id = rpc?.id ?? null;
-      const method = rpc?.method || "";
+      const guardErr = checkLocalMutationGuard(req);
+      if (guardErr) return sendJson(res, 403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: guardErr } });
+      let rpc;
+      try {
+        rpc = await readBody(req, 65_536);
+      } catch (parseErr) {
+        const st = parseErr.statusCode === 413 ? 413 : 400;
+        return sendJson(res, st, { jsonrpc: "2.0", id: null, error: { code: st === 413 ? -32600 : -32700, message: parseErr.message } });
+      }
+      if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string") {
+        return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } });
+      }
+      const id = rpc.id ?? null;
+      const method = rpc.method;
       const manifest = buildMcpManifest(appBaseUrl);
+      if (method === "notifications/initialized" || method === "notifications/cancelled") {
+        if (rpc.id === undefined) {
+          res.writeHead(202);
+          return res.end();
+        }
+        return sendJson(res, 200, { jsonrpc: "2.0", id, result: {} });
+      }
+      if (method === "ping") return sendJson(res, 200, { jsonrpc: "2.0", id, result: {} });
       if (method === "initialize") {
         return sendJson(res, 200, {
           jsonrpc: "2.0",
@@ -403,36 +451,68 @@ const server = http.createServer(async (req, res) => {
       if (method === "tools/list") return sendJson(res, 200, { jsonrpc: "2.0", id, result: { tools: manifest.tools } });
       if (method === "tools/call") {
         const toolName = rpc?.params?.name;
-        const args = rpc?.params?.arguments || {};
-        if (toolName === "resolve_ens_agent") {
-          const target = String(args.name || "actuary.clausecover.eth").trim().toLowerCase();
-          if (!ENS_NAME_RE.test(target) || target.length > 253) {
-            return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } });
+        const args =
+          rpc?.params?.arguments && typeof rpc.params.arguments === "object" && !Array.isArray(rpc.params.arguments)
+            ? rpc.params.arguments
+            : {};
+        if (typeof toolName !== "string") {
+          return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Tool name must be a string" } });
+        }
+        try {
+          if (toolName === "resolve_ens_agent") {
+            if (args.name !== undefined && typeof args.name !== "string") {
+              return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name type" } });
+            }
+            const target = (args.name || "actuary.clausecover.eth").trim().toLowerCase();
+            if (!ENS_NAME_RE.test(target) || target.length > 253) {
+              return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } });
+            }
+            const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients());
+            return sendJson(res, 200, { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(resolved) }] } });
           }
-          const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients());
-          return sendJson(res, 200, { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(resolved) }] } });
+          if (toolName === "get_vault_status") {
+            const vaultEvm = hederaDep.policyVault.evmAddress;
+            const uwEvm = hederaDep.actors.underwriter.evmAddress;
+            const [gasTank, uwStats, hookLive] = await Promise.all([
+              hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
+              hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
+              readLiveV4HookState(sepoliaDep)
+            ]);
+            return sendJson(res, 200, {
+              jsonrpc: "2.0",
+              id,
+              result: { content: [{ type: "text", text: JSON.stringify({ vaultContractId: hederaDep.policyVault.contractId, activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure), availableGasTankHbar: tinybarsToHbarStr(gasTank), v4Hook: hookLive }) }] }
+            });
+          }
+          if (toolName === "quote_clause") {
+            if (!allowLlmForIp(clientIp)) {
+              return sendJson(res, 429, { jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } });
+            }
+            const check = safeValidate(RfqSchema, args);
+            if (!check.success) {
+              return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } });
+            }
+            const ensOverrides = await resolveUnderwriterEnsOverrides().catch(() => null);
+            const rfq = await runUnderwriterRfq({
+              clauseText: check.data.clauseText,
+              payoutHbar: check.data.payoutHbar,
+              durationSec: check.data.durationSec,
+              allowedDomains: check.data.allowedDomains,
+              ensOverrides,
+              apiKey: process.env.OPENCODE_GO_API_KEY
+            });
+            return sendJson(res, 200, { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(rfq) }] } });
+          }
+          return sendJson(res, 404, { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } });
+        } catch (toolErr) {
+          return sendJson(res, 502, { jsonrpc: "2.0", id, error: { code: -32603, message: toolErr?.message || "MCP tool error" } });
         }
-        if (toolName === "get_vault_status") {
-          const vaultEvm = hederaDep.policyVault.evmAddress;
-          const uwEvm = hederaDep.actors.underwriter.evmAddress;
-          const [gasTank, uwStats, hookLive] = await Promise.all([
-            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
-            hederaPublicClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
-            readLiveV4HookState(sepoliaDep)
-          ]);
-          return sendJson(res, 200, {
-            jsonrpc: "2.0",
-            id,
-            result: { content: [{ type: "text", text: JSON.stringify({ vaultContractId: hederaDep.policyVault.contractId, activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure), availableGasTankHbar: tinybarsToHbarStr(gasTank), v4Hook: hookLive }) }] }
-          });
-        }
-        return sendJson(res, 404, { jsonrpc: "2.0", id, error: { code: -32601, message: `Unknown tool: ${toolName}` } });
       }
       return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32601, message: `Unsupported method: ${method}` } });
     }
 
     const regMatch = pathname.match(/^\/api\/agents\/([a-z0-9-]+)\/registration\.json$/i);
-    if (regMatch && req.method === "GET") {
+    if (regMatch && (req.method === "GET" || req.method === "HEAD")) {
       const deskId = regMatch[1].toLowerCase();
       const desk = UNDERWRITER_DESKS.find((d) => d.id === deskId);
       const ercEntry = (hederaDep?.erc8004?.agents || []).find((a) => a.deskId === deskId);
@@ -523,7 +603,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         service: "ClauseCover Local Full-Stack Engine",
-        version: "2.0.0",
+        version: "2.2.0",
         hedera: hederaDep,
         sepolia: sepoliaDep,
         sepoliaEns: sepoliaEnsDep,
@@ -583,9 +663,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/rfq" && req.method === "POST") {
+      const guardErr = checkLocalMutationGuard(req);
+      if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
       if (!allowLlmForIp(clientIp)) return sendJson(res, 429, { ok: false, error: "Rate limit exceeded" });
       const body = await readBody(req);
-      const check = RfqSchema.safeParse(body);
+      const check = safeValidate(RfqSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: check.error.issues.map((i) => i.message).join("; ") });
       const { clauseText, payoutHbar, durationSec, allowedDomains, snapshotProposalId } = check.data;
 
@@ -773,9 +855,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/tribunal/evaluate" && req.method === "POST") {
+      const guardErr = checkLocalMutationGuard(req);
+      if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
       if (!allowLlmForIp(clientIp)) return sendJson(res, 429, { ok: false, error: "Rate limit exceeded" });
       const body = await readBody(req);
-      const check = TribunalSchema.safeParse(body);
+      const check = safeValidate(TribunalSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: check.error.issues.map((i) => i.message).join("; ") });
       const { policyId, clauseText, allowedDomains, sourceUrl, rawSourceText, fetchMode, snapshotProposalId, executeOnChain, relayV4Shield } = check.data;
 
@@ -786,10 +870,20 @@ const server = http.createServer(async (req, res) => {
       let effectiveSourceText = rawSourceText;
       let liveFetchProof = null;
       if (fetchMode === "live") {
-        const fetched = await fetchLivePrimarySource({ sourceUrl, allowedDomains: canonicalObj.allowedDomains, snapshotProposalId });
-        effectiveSourceUrl = fetched.sourceUrl;
-        effectiveSourceText = fetched.rawSourceText;
-        liveFetchProof = { tlsFetched: true, fetchedAt: fetched.fetchedAt, sourceSha256: fetched.sourceSha256 };
+        if (isAllowedSourceUrl(sourceUrl, canonicalObj.allowedDomains)) {
+          try {
+            const fetched = await fetchLivePrimarySource({ sourceUrl, allowedDomains: canonicalObj.allowedDomains, snapshotProposalId });
+            effectiveSourceUrl = fetched.sourceUrl;
+            effectiveSourceText = fetched.rawSourceText;
+            liveFetchProof = { tlsFetched: true, fetchedAt: fetched.fetchedAt, sourceSha256: fetched.sourceSha256, graphqlEndpoint: fetched.graphqlEndpoint || null };
+          } catch (fetchErr) {
+            const msg = fetchErr?.message || "Live source fetch failed";
+            const isClientBlock = /allowlist|ssrf|redirect|not found/i.test(msg);
+            return sendJson(res, isClientBlock ? 400 : 502, { ok: false, error: msg });
+          }
+        } else {
+          effectiveSourceText = rawSourceText || "(Blocked before live fetch: domain not in policy allowlist)";
+        }
       } else if (!effectiveSourceText.trim()) {
         return sendJson(res, 400, { ok: false, error: "rawSourceText is required in sandbox mode" });
       }
@@ -835,7 +929,10 @@ const server = http.createServer(async (req, res) => {
               functionName: "getPolicy",
               args: [BigInt(policyId)]
             });
-            if (onchainPol.clauseHash.toLowerCase() !== clauseHash.toLowerCase()) {
+            const nowSec = BigInt(Math.floor(Date.now() / 1000));
+            if (Number(onchainPol.status) !== 1 || nowSec > onchainPol.refundAfter) {
+              onchainSettlement = { error: `Policy #${policyId} is not active or refund window elapsed` };
+            } else if (onchainPol.clauseHash.toLowerCase() !== clauseHash.toLowerCase()) {
               onchainSettlement = { blockedClauseHashMismatch: true, error: "Canonical clauseHash mismatch" };
             } else {
               const labKeys = [
@@ -896,7 +993,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (relayV4Shield && evaluation.quorumMet && sepoliaDep && allowOnchainWrite()) {
+      if (relayV4Shield && fetchMode === "live" && evaluation.quorumMet && sepoliaDep && allowOnchainWrite()) {
         try {
           const labKeys = [process.env.LAB_A_PRIVATE_KEY, process.env.LAB_B_PRIVATE_KEY, process.env.LAB_C_PRIVATE_KEY];
           const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
@@ -924,7 +1021,7 @@ const server = http.createServer(async (req, res) => {
       if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
       if (!allowLlmForIp(clientIp)) return sendJson(res, 429, { ok: false, error: "Rate limit exceeded" });
       const body = await readBody(req);
-      const check = AgentHedgeSchema.safeParse(body);
+      const check = safeValidate(AgentHedgeSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: "Invalid hedge params" });
       if (check.data.executeSwap && !allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
       const vaultEvm = hederaDep.policyVault.evmAddress;
@@ -944,15 +1041,41 @@ const server = http.createServer(async (req, res) => {
         deployerPrivateKey: hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY) ? process.env.DEPLOYER_PRIVATE_KEY : null,
         apiKey: process.env.OPENCODE_GO_API_KEY
       });
-      return sendJson(res, 200, { ok: true, ...result });
+      // Log autonomous AI treasury hedge decisions immutably to Hedera HCS Audit Tape
+      let hcsRecord = null;
+      if (hederaDep?.hcsTopic?.topicId && hasRealHederaAccount(process.env.DEPLOYER_HEDERA_ACCOUNT_ID) && hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
+        let hClient = null;
+        try {
+          hClient = createHederaClient(process.env.DEPLOYER_HEDERA_ACCOUNT_ID, normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
+          hcsRecord = await publishHcsMessage(hClient, hederaDep.hcsTopic.topicId, {
+            type: "AUTONOMOUS_AI_TREASURY_HEDGE",
+            agentEns: result.agent.ensName,
+            erc8004AgentId: result.agent.erc8004AgentId,
+            model: `${result.agent.lab}/${result.agent.model}`,
+            action: result.decision.action,
+            activeExposureHbar: result.vaultSnapshot.activeExposureHbar,
+            currentHedgeRatioPct: result.portfolioSnapshot?.currentHedgeRatioPct ?? null,
+            targetHedgeRatioPct: result.portfolioSnapshot?.targetHedgeRatioPct ?? null,
+            amountInHbar: result.execution?.amountInHbar || "0",
+            sauceOut: result.execution?.actualSauceOut || "0",
+            txHash: result.execution?.txHash || null
+          });
+        } catch {} finally {
+          if (hClient) hClient.close();
+        }
+      }
+      return sendJson(res, 200, { ok: true, ...result, hcsRecord });
     }
 
     if (pathname === "/api/v4/surge" && req.method === "POST") {
       const guardErr = checkLocalMutationGuard(req);
       if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
       const body = await readBody(req);
-      const check = V4SurgeSchema.safeParse(body);
+      const check = safeValidate(V4SurgeSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: "targetState must be 0, 1, or 2" });
+      if (!hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY) || !hasRealPrivateKey(process.env.LAB_A_PRIVATE_KEY) || !hasRealPrivateKey(process.env.LAB_C_PRIVATE_KEY)) {
+        return sendJson(res, 500, { ok: false, error: "Missing Sepolia / Lab signing keys" });
+      }
       if (!allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
       const { targetState } = check.data;
       const latestHcs = await fetchHcsMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
@@ -972,8 +1095,11 @@ const server = http.createServer(async (req, res) => {
       const guardErr = checkLocalMutationGuard(req);
       if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
       const body = await readBody(req);
-      const check = V4SwapSchema.safeParse(body);
+      const check = safeValidate(V4SwapSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: "Invalid swap params" });
+      if (!hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
+        return sendJson(res, 500, { ok: false, error: "Missing DEPLOYER_PRIVATE_KEY" });
+      }
       if (!allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
       const { direction, amountInTokens } = check.data;
 
@@ -1053,12 +1179,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
     fs.createReadStream(filePath).pipe(res);
   } catch (err) {
-    console.error("[ClauseCover API Error]", err);
-    sendJson(res, 500, { ok: false, error: err?.shortMessage || err?.message || String(err) });
+    const status = err?.statusCode === 400 || err?.statusCode === 413 ? err.statusCode : 500;
+    if (status === 500) console.error("[ClauseCover API Error]", err);
+    sendJson(res, status, { ok: false, error: err?.shortMessage || err?.message || String(err) });
   }
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\nClauseCover Local Full-Stack Engine v2.0.0 running at http://127.0.0.1:${PORT}`);
+  console.log(`\nClauseCover Local Full-Stack Engine v2.2.0 running at http://127.0.0.1:${PORT}`);
   console.log(`Live UI & Zero-Wallet Judge Sandbox ready.\n`);
 });

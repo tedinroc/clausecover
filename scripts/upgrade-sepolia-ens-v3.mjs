@@ -374,11 +374,11 @@ async function main() {
       id: 2,
       label: "policy-2",
       status: "EXPIRED_REFUNDED",
-      payout: "0.10",
+      payout: "0.15",
       clause: "HIP-1215 autonomous self-expiry verification policy (100% native 0x16b callback, 0 fallback tx).",
-      clauseHash: hedDep.liveProofs.policy2_hip1215_expiry?.clauseHash || "",
+      clauseHash: hedDep.liveProofs.policy2_hip1215_auto_expiry?.clauseHash || "0x7ed40ad1a9380adf4a91c2e00ac049b3def94e0d71d7f808fde60d137dcbd36c",
       domains: "defillama.com",
-      schedule: hedDep.liveProofs.policy2_hip1215_expiry?.hip1215ScheduleId || "0.0.11743003"
+      schedule: hedDep.liveProofs.policy2_hip1215_auto_expiry?.hip1215ScheduleId || "0.0.11743003"
     },
     {
       id: 4,
@@ -388,7 +388,7 @@ async function main() {
       clause: "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.",
       clauseHash: hedDep.liveProofs.policy1_2of3_payout?.clauseHash || "",
       domains: "defillama.com,status.circle.com,api.coingecko.com",
-      schedule: hedDep.liveProofs.policy1_2of3_payout?.payoutScheduleId || "0.0.11743025"
+      schedule: hedDep.liveProofs.policy1_2of3_payout?.payoutSchedule?.scheduleId || "0.0.11743025"
     }
   ];
   if (hedDep.policy5_judging_active_depeg) {

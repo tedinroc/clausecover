@@ -4,7 +4,7 @@
   "appUrl": "https://clausecover.pages.dev",
   "records": {
     "url": "https://clausecover.pages.dev",
-    "description": "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
+    "description": "ClauseCover: Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVaultV2 + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
     "policy.flagship.id": "3",
     "policy.flagship.clause": "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry.",
     "policy.flagship.hash": "0xbefdcc16add9532010f8dd63bb8cbb9726d04007b3e153e3ddc83701d83b751f",
@@ -14,8 +14,10 @@
     "policy.hook.sepolia": "0x36B21ad1393A75F19A4894830DAA0366014F2080",
     "tribunal.quorum": "2-of-3",
     "tribunal.labs": "[\"0x9838bB4A0470C8697F788A75E8af5c3C1b30330B\",\"0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23\",\"0x355afb488cea771aF7C16c2a009F0F49460f0588\"]",
-    "agent-context": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
-    "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/rfq",
+    "agent-context": "ClauseCover: parametric DeFi insurance underwriting and 2-of-3 multi-model claims adjudication across Hedera PolicyVaultV2, Sepolia Uniswap v4, and ENSv2.",
+    "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/mcp",
+    "agent-endpoint[a2a]": "https://clausecover.pages.dev/.well-known/agent.json",
+    "agent-endpoint[web]": "https://clausecover.pages.dev/",
     "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][267]": "1",
     "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][268]": "1",
     "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][269]": "1"

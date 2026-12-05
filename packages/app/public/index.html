@@ -48,7 +48,7 @@
         </a>
         <a class="coord-cell coord-cell-tint" id="pillV4" href="https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080" target="_blank" rel="noreferrer">
           <span class="coord-label" data-i18n="coord_v4">UNISWAP v4 SHIELD</span>
-          <span class="coord-value coord-alert tabular-nums" id="v4FeeCode">ELEVATED 0.30%</span>
+          <span class="coord-value tabular-nums" id="v4FeeCode">—</span>
         </a>
       </div>
     </div>
@@ -146,7 +146,7 @@
               <div class="template-row">
                 <button class="tpl-btn active" data-preset="depeg" type="button" aria-pressed="true" data-i18n="tpl_depeg">USDC/USD &gt;3% Depeg</button>
                 <button class="tpl-btn" data-preset="exploit" type="button" aria-pressed="false" data-i18n="tpl_exploit">Vault $1M Exploit</button>
-                <button class="tpl-btn" data-preset="ampleforth" type="button" aria-pressed="false" data-i18n="tpl_ampleforth">Ampleforth DAO (Sun Dec 6 · Test Adverse Decline)</button>
+                <button class="tpl-btn" data-preset="ampleforth" type="button" aria-pressed="false" data-i18n="tpl_ampleforth">Ampleforth DAO (Dec 6 Vote · Test Adverse Decline)</button>
                 <button class="tpl-btn tpl-btn-warn" data-preset="ambiguous" type="button" aria-pressed="false" data-i18n="tpl_ambiguous">Ambiguous Clause (Test Decline)</button>
               </div>
             </div>
@@ -283,7 +283,7 @@
               <button id="btnEvaluateClaim" class="btn btn-primary btn-full" type="button" data-i18n="btn_evaluate">Run 3-Lab Adversarial Claims Tribunal</button>
               <label class="check-row">
                 <input type="checkbox" id="chkExecutePayout" />
-                <span data-i18n="chk_execute_payout">Execute live Hedera 2-of-3 on-chain attestation &amp; payout if a judge-bound sandbox policy (#5+) triggers</span>
+                <span data-i18n="chk_execute_payout">Execute live Hedera 2-of-3 on-chain attestation &amp; payout if a judge-bound sandbox policy (#6+) triggers</span>
               </label>
               <label class="check-row">
                 <input type="checkbox" id="chkRelayV4Shield" checked />
@@ -377,7 +377,7 @@
               <h2 class="folio-title" data-i18n="v4_title">Uniswap v4 Directional Dynamic-Fee LP Shield</h2>
               <p class="folio-sub" data-i18n-html="v4_sub">Official Sepolia PoolManager <code>0xE03A…3543</code> · Mask <code>0x2080</code> · Zero-SSTORE <code>beforeSwap</code></p>
             </div>
-            <span class="stamp stamp-emerald" id="v4StateTag">ELEVATED</span>
+            <span class="stamp stamp-neutral" id="v4StateTag">—</span>
           </div>
           <div class="folio-body">
             <p class="folio-desc" data-i18n-html="v4_desc">
@@ -428,25 +428,25 @@
           </div>
           <div class="vault-telemetry-bar" id="vaultTelemetryBar">
             <div class="trio-cell">
-              <span class="micro-label">ACTIVE EXPOSURE</span>
+              <span class="micro-label" data-i18n="tab3_active_exposure">ACTIVE EXPOSURE</span>
               <strong class="trio-val tabular-nums" id="tab3ActiveExposure">—</strong>
             </div>
             <div class="trio-cell">
-              <span class="micro-label">ISOLATED GAS TANK</span>
+              <span class="micro-label" data-i18n="tab3_gas_tank">ISOLATED GAS TANK</span>
               <strong class="trio-val text-emerald tabular-nums" id="tab3GasTank">—</strong>
             </div>
             <div class="trio-cell">
-              <span class="micro-label">SOURCIFY VERIFIED</span>
-              <strong class="trio-val tabular-nums">3/3 LIVE</strong>
+              <span class="micro-label" data-i18n="tab3_sourcify">SOURCIFY VERIFIED</span>
+              <strong class="trio-val tabular-nums" data-i18n="tab3_sourcify_val">3/3 LIVE</strong>
             </div>
           </div>
           <div class="hedge-agent-box">
             <div class="hedge-agent-head">
               <div>
-                <div class="micro-label">AUTONOMOUS HEDERA TREASURY HEDGE AGENT (SAUCERSWAP V2)</div>
-                <p class="hedge-agent-desc">Reads live PolicyVaultV2 active exposure and SaucerSwap V2 <code>slot0</code> liquidity, decides <code>HEDGE</code> vs <code>HOLD</code> via AI, and executes a bounded swap (&le; 0.02 HBAR) on Router <code>0.0.1414040</code>.</p>
+                <div class="micro-label" data-i18n="hedge_agent_label">AUTONOMOUS HEDERA TREASURY HEDGE AGENT (SAUCERSWAP V2)</div>
+                <p class="hedge-agent-desc" data-i18n-html="hedge_agent_desc">Reads live PolicyVaultV2 exposure, Mirror Node SAUCE inventory ratio, and SaucerSwap V2 <code>slot0</code> pools to decide <code>HEDGE</code> / <code>HOLD</code> / <code>DE_RISK_HOLD</code> and execute bounded swaps (&le; 0.02 HBAR) on Router <code>0.0.1414040</code>.</p>
               </div>
-              <button id="btnHederaAgentHedge" class="btn btn-primary btn-sm" type="button">Run AI Treasury Hedge</button>
+              <button id="btnHederaAgentHedge" class="btn btn-primary btn-sm" type="button" data-i18n="btn_run_hedge">Run AI Treasury Hedge</button>
             </div>
             <div id="hederaHedgeStatus" class="status-line" aria-live="polite"></div>
           </div>
@@ -491,8 +491,8 @@
 
             <div id="ensRecordsBox" class="kv-ledger" data-i18n="loading_ens">Loading live Ethereum ENSv2 resolution…</div>
             <div class="field-group">
-              <span class="micro-label">ENSv2 STANDARDS &amp; LEAST-PRIVILEGE EAC DELEGATION (ENSIP-25 / 26 / 28 / 31)</span>
-              <div id="ensStandardsBox" class="kv-ledger">Loading ENSv2 standards proof…</div>
+              <span class="micro-label" data-i18n="ens_standards_label">ENSv2 STANDARDS &amp; LEAST-PRIVILEGE EAC DELEGATION (ENSIP-25 / 26 / 28 / 31)</span>
+              <div id="ensStandardsBox" class="kv-ledger" data-i18n="loading_ens_standards">Loading live ENSv2 standards verification…</div>
             </div>
             <div class="field-group">
               <span class="micro-label" data-i18n="ens_subnames_label">LIVE ENSv2 AGENT SUBNAME DIRECTORY (6/6 RESOLVED ON-CHAIN · 3 DISTINCT DESK KEYS)</span>

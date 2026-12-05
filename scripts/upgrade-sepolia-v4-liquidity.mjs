@@ -6,11 +6,10 @@ import { createPublicClient, createWalletClient, http, formatEther, keccak256, t
 import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 
+import { CLAUSECOVER_HOOK_ABI as CLAUSE_COVER_HOOK_ABI } from "../packages/core/abis.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const CLAUSE_COVER_HOOK_ABI = JSON.parse(
-  fs.readFileSync(path.join(ROOT, "contracts/out/ClauseCoverHook.sol/ClauseCoverHook.json"), "utf8")
-).abi;
 dotenv.config({ path: path.join(ROOT, ".env") });
 
 const SEPOLIA_RPC = process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com";

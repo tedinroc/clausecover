@@ -7,13 +7,28 @@ const state = {
   lastBoundPolicy: null,
   lastTribunal: null,
   lastEnsData: null,
+  rootEnsVerification: null,
   lastEnsQuery: "clausecover.eth",
   activeScenario: "injection",
   fetchMode: "sandbox",
   activePreset: "depeg",
   rfqStatusState: null, // { type: "done"|"adverse"|"declined"|"bind_done"|"error", params }
-  v4InFlight: false
+  v4InFlight: false,
+  sessionV4Swaps: 0
 };
+
+function safeStorageGet(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function safeStorageSet(key, val) {
+  try {
+    window.localStorage.setItem(key, val);
+  } catch {}
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -152,7 +167,7 @@ function invalidateQuote() {
 function detectInitialLang() {
   const params = new URLSearchParams(window.location.search);
   const q = params.get("lang");
-  const saved = localStorage.getItem("clausecover_lang");
+  const saved = safeStorageGet("clausecover_lang");
   const valid = ["en", "zh-TW", "ja", "es"];
   if (q && valid.includes(q)) return q;
   if (saved && valid.includes(saved)) return saved;
@@ -172,7 +187,7 @@ function renderRfqStatusLine() {
 
 function applyTranslations(lang) {
   state.lang = lang;
-  localStorage.setItem("clausecover_lang", lang);
+  safeStorageSet("clausecover_lang", lang);
   document.documentElement.lang = lang;
 
   document.querySelectorAll(".lang-btn").forEach((b) => {
@@ -222,7 +237,7 @@ function initGuideToggle() {
   const guide = $("guideRibbon");
   const btn = $("btnToggleGuide");
   if (!guide || !btn) return;
-  const saved = localStorage.getItem("clausecover_guide_hidden");
+  const saved = safeStorageGet("clausecover_guide_hidden");
   const autoHideMobile = window.innerWidth <= 768 && saved === null;
   if (saved === "1" || autoHideMobile) {
     guide.classList.add("hidden");
@@ -233,7 +248,7 @@ function initGuideToggle() {
     const hidden = guide.classList.toggle("hidden");
     btn.setAttribute("aria-expanded", String(!hidden));
     btn.textContent = hidden ? t("guide_toggle_show") : t("guide_toggle_hide");
-    localStorage.setItem("clausecover_guide_hidden", hidden ? "1" : "0");
+    safeStorageSet("clausecover_guide_hidden", hidden ? "1" : "0");
   });
   document.querySelectorAll(".guide-step[data-jump-tab]").forEach((step) => {
     step.addEventListener("click", () => switchTab(step.dataset.jumpTab));
@@ -403,7 +418,7 @@ Tally: For: 3,420,500 FORTH (78.40%) | Against: 942,100 FORTH (21.60%)`
   },
   valid_depeg: {
     url: "https://defillama.com/stablecoins",
-    text: `DeFiLlama Stablecoin Peg Monitor — Official Verified Feed
+    text: `DeFiLlama Stablecoin Peg Monitor: Official Verified Feed
 Asset: USD Coin (USDC)
 Incident Window: 2026-12-05T14:00:00Z to 2026-12-05T14:42:00Z (42 consecutive minutes)
 Confirmed Spot Price: USDC/USD traded at or below $0.964 USD for 42 consecutive minutes across CoinGecko and DeFiLlama aggregated feeds.`
@@ -510,9 +525,11 @@ function renderFlagshipBanner() {
   if (!p) return;
   metaEl.removeAttribute("data-i18n");
   const sched = state.status?.hedera?.liveProofs?.policy3_flagship_ampleforth_live?.payoutSchedule?.scheduleId || "0.0.11743019";
+  const isClosed = String(p.state || "").toLowerCase() === "closed";
   metaEl.textContent = t("flagship_meta_fmt", {
     state: String(p.state || "ACTIVE").toUpperCase(),
     votes: p.votes,
+    closeLabel: isClosed ? t("flagship_close_done") : t("flagship_close_open"),
     closes: formatUtcLocalized(p.end),
     sched,
     spot: usdcDai ? usdcDai.impliedSpot : "0.9977",
@@ -724,14 +741,26 @@ function renderQuotes(rfq) {
           : t("bid_flag_ambiguous");
         metricLine = `${esc(t("bid_flags_prefix"))}${esc(flags)}`;
       } else {
-        const formulaPart = q.formulaSummary ? ` · [${q.formulaSummary}]` : "";
+        let formulaStr = "";
+        if (q.hitFloor && q.minFloorBps) {
+          const rawPct = (((q.estimatedProbability || 0) * (q.riskLoadingMultiplier || 1) * 100 + (q.edgeBps || 0)) / 100).toFixed(2);
+          formulaStr = ` · [${t("formula_floor_fmt", { floor: (q.minFloorBps / 100).toFixed(1), raw: rawPct })}]`;
+        } else if (q.edgeBps != null) {
+          formulaStr = ` · [${t("formula_edge_fmt", {
+            prob: Number(q.estimatedProbability || 0).toFixed(1),
+            load: Number(q.riskLoadingMultiplier || 1).toFixed(2),
+            edge: (Number(q.edgeBps) / 100).toFixed(2)
+          })}]`;
+        } else if (q.formulaSummary) {
+          formulaStr = ` · [${q.formulaSummary}]`;
+        }
         metricLine = esc(
           t("bid_metric_fmt", {
             prob: q.estimatedProbability,
             load: q.riskLoadingMultiplier,
             verif: q.verifiabilityScore,
             ensTag
-          }) + formulaPart
+          }) + formulaStr
         );
       }
 
@@ -964,7 +993,7 @@ function renderTribunalResult(data) {
         `<a class="mono-link" href="${safeHttpsUrl(data.onchainSettlement.hashscanPayoutTxUrl)}" target="_blank" rel="noreferrer">${esc(t("ruling_payout_link"))}</a>`
       );
     } else if (data.onchainSettlement?.protectedFlagship) {
-      extras.push(`<span class="mono-muted">${esc(t("ruling_flagship_note"))}</span>`);
+      extras.push(`<span class="mono-muted">${esc(t("ruling_flagship_note", { id: ev.policyId }))}</span>`);
     } else if (data.onchainSettlement?.alreadySettled) {
       extras.push(`<span class="mono-muted">${esc(t("ruling_already_settled", { id: ev.policyId }))}</span>`);
     } else if (data.onchainSettlement?.error) {
@@ -1130,21 +1159,32 @@ function renderV4Section(data) {
   $("v4ShortAddr").textContent = `(Sepolia ${shortHex(hook.address, 6, 4)})`;
   $("v4SyncLink").href = safeHttpsUrl(hook.etherscanUrl);
 
-  const stName = live?.state || "ELEVATED";
-  const toxicPct = live?.activeFeePct || "0.30%";
+  const stName = live?.state || "CALM";
+  const toxicPct = live?.activeFeePct || "0.05%";
   const restorePct = live?.counterFlowFeePct || "0.05%";
-  const stateNum = live?.stateNum ?? 1;
+  const stateNum = live?.stateNum ?? 0;
 
   $("v4FeeCode").textContent = `${stName} ${toxicPct}`;
+  $("v4FeeCode").className =
+    stateNum === 2
+      ? "coord-value coord-alert tabular-nums"
+      : stateNum === 1
+      ? "coord-value text-ochre tabular-nums"
+      : "coord-value text-emerald tabular-nums";
   $("v4StateTag").textContent = stName;
   $("v4StateTag").className =
     stateNum === 2 ? "stamp stamp-vermilion" : stateNum === 1 ? "stamp stamp-ochre" : "stamp stamp-emerald";
   $("v4StateVal").textContent = stName;
   $("v4FeeVal").textContent = `${toxicPct} / ${restorePct}`;
   $("v4HcsSeqVal").textContent = t("v4_swaps_count_fmt", {
-    total: pool?.swapsGuarded || 4,
+    total: (pool?.swapsGuarded || 4) + state.sessionV4Swaps,
     surged: pool?.surgeSwapsProtected || 2
   });
+
+  const toxicBtn = $("btnV4SwapToxic");
+  if (toxicBtn) {
+    toxicBtn.textContent = stateNum === 0 ? t("btn_v4_swap_toxic_calm") : t("btn_v4_swap_toxic");
+  }
 
   document.querySelectorAll("#syncRegimeStrip .regime-cell").forEach((cell) => {
     cell.classList.remove("active-calm", "active-elevated", "active-triggered");
@@ -1171,14 +1211,20 @@ function renderV4Section(data) {
     .filter(Boolean)
     .join(" ");
 
-  const ttlHrs = live?.surgeTtlSec ? Math.round(live.surgeTtlSec / 3600) : 24;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expSec = Number(live?.surgeExpiresAt || 0);
+  const remHrs = expSec > nowSec ? Math.max(1, Math.round((expSec - nowSec) / 3600)) : 0;
+  const ttlText =
+    stateNum === 0 || (expSec > 0 && expSec <= nowSec)
+      ? t("v4_ttl_decayed")
+      : t("v4_ttl_active", { hrs: remHrs || 24 });
   $("v4MetaList").innerHTML = `
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_hook"))}</span><span class="kv-val"><a href="${safeHttpsUrl(hook.etherscanUrl)}" target="_blank" rel="noreferrer">${esc(shortHex(hook.address, 10, 6))}</a><button class="copy-btn" type="button" data-copy="${esc(hook.address)}">${esc(t("copy_btn"))}</button></span></div>
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_pm"))}</span><span class="kv-val">${esc(shortHex(data.sepolia.poolManager, 10, 6))}<button class="copy-btn" type="button" data-copy="${esc(data.sepolia.poolManager)}">${esc(t("copy_btn"))}</button></span></div>
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_router"))}</span><span class="kv-val">${esc(shortHex(pool?.poolId, 10, 6))} · <a href="${safeHttpsUrl(router?.etherscanUrl)}" target="_blank" rel="noreferrer">Router v2 ↗</a></span></div>
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_ens"))}</span><span class="kv-val">${esc(live?.ensPolicyName || "clausecover.eth")} (HCS #${esc(live?.lastHcsSequence ?? 8)})</span></div>
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_hash"))}</span><span class="kv-val">${esc(shortHex(live?.clauseHash || pool?.clauseHash, 10, 6))}</span></div>
-    <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_ttl"))}</span><span class="kv-val">${esc(ttlHrs)}h TTL · Nonce #${esc(live?.nonce ?? 2)} · <a href="${safeHttpsUrl(pool?.etherscanSurgeTxUrl)}" target="_blank" rel="noreferrer">Surge Tx ↗</a></span></div>
+    <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_ttl"))}</span><span class="kv-val">${esc(ttlText)} · Nonce #${esc(live?.nonce ?? 2)} · <a href="${safeHttpsUrl(pool?.etherscanSurgeTxUrl)}" target="_blank" rel="noreferrer">Surge Tx ↗</a></span></div>
     <div class="kv-row"><span class="kv-key">${esc(t("v4_meta_swaps"))}</span><span class="kv-val">${swapLinks || "—"}</span></div>
   `;
 
@@ -1236,6 +1282,7 @@ document.querySelectorAll(".v4-swap-btn").forEach((btn) => {
       const data = await r.json();
       stopTimer();
       if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+      state.sessionV4Swaps += 1;
       statusEl.classList.remove("status-error");
       statusEl.innerHTML = `${esc(
         t("status_v4_swap_done", {
@@ -1375,24 +1422,6 @@ function renderProofs(data) {
       <p class="bid-rationale">${p3DescHtml}</p>
     </div>`,
 
-    ...(p5
-      ? [
-          `<div class="bid-row is-winner">
-            <div class="bid-top">
-              <div class="bid-name">Proof 05: Active Multi-Day Depeg Cover (#${esc(p5.policyId)})</div>
-              <span class="stamp ${p5LiveStatus === "ACTIVE" ? "stamp-emerald" : "stamp-ochre"}">${esc(p5LiveStatus)} · DEC 14 UTC</span>
-            </div>
-            <div class="bid-meta">
-              ENSv2: <a href="https://explorer.ens.domains/policy-${esc(p5.policyId)}.clausecover.eth" target="_blank" rel="noreferrer">policy-${esc(p5.policyId)}.clausecover.eth ↗</a> ·
-              Trigger: <a href="${safeHttpsUrl(p5.triggerAccount?.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p5.triggerAccount?.accountId)} ↗</a> ·
-              Schedule: <a href="${safeHttpsUrl(p5.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p5.payoutScheduleId)} ↗</a> ·
-              HCS <strong>#${esc(p5.hcsSequence)}</strong>
-            </div>
-            <p class="bid-rationale">Locked ${esc(p5.payoutHbar)} HBAR collateral with native nested KeyList + HIP-1215 auto-expiry scheduled for <code>${esc(p5.expiryUtc)}</code> (survives entire ETHGlobal judging week).</p>
-          </div>`
-        ]
-      : []),
-
     `<div class="bid-row is-winner">
       <div class="bid-top">
         <div class="bid-name">${esc(t("proof_04_title"))}</div>
@@ -1401,10 +1430,29 @@ function renderProofs(data) {
       <div class="bid-meta">${ercHtml}</div>
       ${ssSwapHtml ? `<div class="bid-meta">${ssSwapHtml}</div>` : ""}
       <p class="bid-rationale">${esc(t("proof_04_feeds"))}${ssHtml}</p>
-    </div>`
+    </div>`,
+
+    ...(p5
+      ? [
+          `<div class="bid-row is-winner">
+            <div class="bid-top">
+              <div class="bid-name">${esc(t("proof_05_title", { id: p5.policyId }))}</div>
+              <span class="stamp ${p5LiveStatus === "ACTIVE" ? "stamp-emerald" : "stamp-ochre"}">${esc(p5LiveStatus)} · DEC 14 UTC</span>
+            </div>
+            <div class="bid-meta">
+              ENSv2: <a href="https://explorer.ens.domains/policy-${esc(p5.policyId)}.clausecover.eth" target="_blank" rel="noreferrer">policy-${esc(p5.policyId)}.clausecover.eth ↗</a> ·
+              Trigger: <a href="${safeHttpsUrl(p5.triggerAccount?.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p5.triggerAccount?.accountId)} ↗</a> ·
+              Schedule: <a href="${safeHttpsUrl(p5.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p5.payoutScheduleId)} ↗</a> ·
+              HCS <strong>#${esc(p5.hcsSequence)}</strong>
+            </div>
+            <p class="bid-rationale">${esc(t("proof_05_desc", { payout: p5.payoutHbar, expiry: p5.expiryUtc }))}</p>
+          </div>`
+        ]
+      : [])
   ];
 
   for (const sp of data.sessionPolicies || []) {
+    if (p5 && Number(sp.policyId) === Number(p5.policyId)) continue;
     cards.push(`
       <div class="bid-row">
         <div class="bid-top">
@@ -1494,11 +1542,33 @@ function renderEnsView(data) {
 
   const stdBox = $("ensStandardsBox");
   const std = ensManifest?.ensv2Standards;
+  if (res.liveStandardsVerification?.ensip28?.totalCount || res.liveStandardsVerification?.ensip31?.valid) {
+    state.rootEnsVerification = {
+      live: res.liveStandardsVerification,
+      dataRecords: res.dataRecords || {}
+    };
+  }
+  const liveVer = res.liveStandardsVerification?.ensip28?.totalCount
+    ? res.liveStandardsVerification
+    : state.rootEnsVerification?.live || res.liveStandardsVerification || null;
+  const prefHex =
+    res.dataRecords?.["payment-preference"] ||
+    state.rootEnsVerification?.dataRecords?.["payment-preference"] ||
+    std?.ensip31?.paymentPreferenceHex ||
+    "";
   if (stdBox && std) {
+    stdBox.removeAttribute("data-i18n");
+    const e25Count = liveVer?.ensip25Count || 3;
+    const e28Live = liveVer?.ensip28?.totalCount
+      ? t("ens_std_28_live", { v: liveVer.ensip28.verifiedCount, t: liveVer.ensip28.totalCount })
+      : `EIP-712 Domain ${shortHex(std.ensip28?.domainSeparator, 10, 6)} · Chains 296, 11155111`;
+    const e31Rails = liveVer?.ensip31?.valid
+      ? `${esc(t("ens_std_31_live", { rails: liveVer.ensip31.rails.map((r) => `${r.chainName} ${r.asset}`).join(" + ") }))} · <code>${esc(prefHex)}</code>`
+      : `ERC-7930 <code>${esc(prefHex)}</code> (Hedera HBAR + Sepolia ETH)`;
     const stdRows = [
       {
         k: "ENSIP-25 (ERC-7930 ↔ ERC-8004)",
-        html: `Bidirectional verified · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
+        html: `${esc(t("ens_std_25_val", { n: e25Count }))} · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
       },
       {
         k: "ENSIP-26 (Live MCP & A2A)",
@@ -1506,15 +1576,15 @@ function renderEnsView(data) {
       },
       {
         k: "ENSIP-28 (Signed Consent)",
-        html: `EIP-712 Domain <code>${esc(shortHex(std.ensip28?.domainSeparator, 10, 6))}</code> · Chains <code>296, 11155111</code> · <a href="${safeHttpsUrl(std.ensip26?.etherscanTxUrl)}" target="_blank" rel="noreferrer">Multicall Tx ↗</a>`
+        html: `${esc(e28Live)} · <a href="${safeHttpsUrl(std.ensip26?.etherscanTxUrl)}" target="_blank" rel="noreferrer">Multicall Tx ↗</a>`
       },
       {
         k: "ENSIP-31 (Payment Prefs)",
-        html: `ERC-7930 <code>${esc(std.ensip31?.paymentPreferenceHex || "")}</code> (HBAR + Sepolia ETH)`
+        html: e31Rails
       },
       {
         k: "ENSv2 EAC Delegation",
-        html: `<code>grantSetterRoles</code> (<a href="${safeHttpsUrl(std.eacDelegation?.etherscanGrantTxUrl)}" target="_blank" rel="noreferrer">Grant Tx ↗</a>) · Non-deployer agent self-update (<a href="${safeHttpsUrl(std.eacDelegation?.etherscanSelfUpdateTxUrl)}" target="_blank" rel="noreferrer">labA Tx ↗</a>) · Unauthorized key blocked`
+        html: `<code>grantSetterRoles</code> (<a href="${safeHttpsUrl(std.eacDelegation?.etherscanGrantTxUrl)}" target="_blank" rel="noreferrer">Grant Tx ↗</a>) · <a href="${safeHttpsUrl(std.eacDelegation?.etherscanSelfUpdateTxUrl)}" target="_blank" rel="noreferrer">labA Tx ↗</a> · ${esc(t("ens_std_eac_val"))}`
       }
     ];
     stdBox.innerHTML = stdRows
@@ -1644,7 +1714,7 @@ $("btnHederaAgentHedge")?.addEventListener("click", async () => {
   const statusEl = $("hederaHedgeStatus");
   if (!btn || !statusEl) return;
   btn.disabled = true;
-  const stopTimer = startElapsedTimer(statusEl, "AI Treasury Agent evaluating exposure & SaucerSwap V2 liquidity...");
+  const stopTimer = startElapsedTimer(statusEl, t("hedge_busy"));
   try {
     const r = await fetch("/api/hedera/agent-hedge", {
       method: "POST",
@@ -1657,13 +1727,20 @@ $("btnHederaAgentHedge")?.addEventListener("click", async () => {
     statusEl.classList.remove("status-error");
     const dec = data.decision || {};
     const ex = data.execution;
+    const ps = data.portfolioSnapshot;
+    const ratioHtml =
+      ps && ps.currentHedgeRatioPct != null
+        ? ` · ${esc(t("hedge_ratio_fmt", { cur: ps.currentHedgeRatioPct, tgt: ps.targetHedgeRatioPct }))}`
+        : "";
     const txHtml = ex?.hashscanTxUrl
-      ? ` · Swapped ${esc(ex.amountInHbar)} HBAR → ~${esc(ex.expectedSauceOut)} SAUCE · <a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
+      ? `${esc(t("hedge_swapped_fmt", { inAmt: ex.amountInHbar, outAmt: ex.actualSauceOut || ex.expectedSauceOut }))}<a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
+      : ex?.error
+      ? ` · ${esc(ex.error)}`
       : "";
-    statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}): ${esc(dec.reasoning)}${txHtml}`;
+    statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}${ratioHtml}): ${esc(dec.reasoning)}${txHtml}`;
   } catch (err) {
     stopTimer();
-    setStatusLine(statusEl, `Treasury agent error: ${err.message}`, true);
+    setStatusLine(statusEl, t("hedge_err_fmt", { err: err.message }), true);
   } finally {
     btn.disabled = false;
   }

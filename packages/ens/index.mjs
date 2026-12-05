@@ -5,8 +5,11 @@ import {
   fallback,
   namehash,
   parseAbi,
+  parseAbiParameters,
   encodeFunctionData,
-  decodeFunctionResult
+  decodeFunctionResult,
+  decodeAbiParameters,
+  verifyTypedData
 } from "viem";
 import { mainnet, sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
@@ -170,6 +173,164 @@ export const CLAUSECOVER_AGENT_SUBNAMES = [
  * Resolves ANY ENSv2 name on Ethereum Sepolia via Official UniversalResolver (0xeEeEEEeE...)
  * using Multicall3 batching so all addr + text reads settle cleanly in a single RPC call.
  */
+const ENSIP28_SEPOLIA_DOMAIN = {
+  name: "ENS Name Owned Accounts",
+  version: "1",
+  chainId: 11155111
+};
+const ENSIP28_CONSENT_TYPES = {
+  Consent: [
+    { name: "node", type: "bytes32" },
+    { name: "accountChainId", type: "uint256" },
+    { name: "account", type: "address" },
+    { name: "expiresAt", type: "uint256" }
+  ]
+};
+
+const CHAIN_META = {
+  1: { name: "Ethereum Mainnet", nativeAsset: "ETH" },
+  296: { name: "Hedera Testnet", nativeAsset: "HBAR" },
+  11155111: { name: "Ethereum Sepolia", nativeAsset: "ETH" }
+};
+
+/**
+ * Fail-closed ENSIP-31 ERC-7930 Payment Preferences binary parser.
+ * Spec: concatenated ERC-7930 Interoperable Addresses; if ANY entry is malformed or truncated,
+ * the entire record MUST be rejected (returns valid: false, rails: []).
+ */
+export function parseEnsip31PaymentPreference(hexBytes) {
+  if (!hexBytes || typeof hexBytes !== "string" || !/^0x[0-9a-fA-F]+$/.test(hexBytes) || hexBytes.length < 14) {
+    return { valid: false, rails: [], raw: hexBytes || null };
+  }
+  const clean = hexBytes.slice(2);
+  if (clean.length % 2 !== 0) return { valid: false, rails: [], raw: hexBytes };
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+
+  const rails = [];
+  let pos = 0;
+  while (pos < bytes.length) {
+    if (pos + 6 > bytes.length) return { valid: false, rails: [], raw: hexBytes };
+    const version = (bytes[pos] << 8) | bytes[pos + 1];
+    const chainType = (bytes[pos + 2] << 8) | bytes[pos + 3];
+    const chainRefLen = bytes[pos + 4];
+    pos += 5;
+    if (version !== 1 || pos + chainRefLen + 1 > bytes.length) {
+      return { valid: false, rails: [], raw: hexBytes };
+    }
+    let chainIdBig = 0n;
+    for (let j = 0; j < chainRefLen; j++) chainIdBig = (chainIdBig << 8n) | BigInt(bytes[pos + j]);
+    pos += chainRefLen;
+    const addrLen = bytes[pos];
+    pos += 1;
+    if (pos + addrLen > bytes.length) return { valid: false, rails: [], raw: hexBytes };
+    const addrHex =
+      addrLen === 0
+        ? null
+        : "0x" +
+          Array.from(bytes.slice(pos, pos + addrLen))
+            .map((b) => b.toString(16).padStart(2, "0"))
+            .join("");
+    pos += addrLen;
+    const chainId = Number(chainIdBig);
+    const meta = CHAIN_META[chainId] || { name: `Chain ${chainId}`, nativeAsset: "NATIVE" };
+    rails.push({
+      version,
+      chainType: chainType === 0 ? "eip155" : `0x${chainType.toString(16).padStart(4, "0")}`,
+      chainId,
+      chainName: meta.name,
+      asset: addrLen === 0 ? meta.nativeAsset : addrHex,
+      isNative: addrLen === 0
+    });
+  }
+  return { valid: rails.length > 0, rails, raw: hexBytes };
+}
+
+/**
+ * Live runtime ENSIP-28 EIP-712 Consent verifier.
+ * Decodes `accounts-chains` + `accounts[<chainId>]`, fetches each `accounts[<chainId>][<lowercaseAddr>]`
+ * record via Sepolia UniversalResolver, decodes `(uint256 expiresAt, bytes signature)`, verifies
+ * the EIP-712 Consent signature against ENSIP-28 domain separator, and validates expiry bounds (<= 2y).
+ */
+export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, sepoliaClient) {
+  const chainsHex = dataRecords?.["accounts-chains"];
+  if (!chainsHex || chainsHex === "0x") {
+    return { present: false, verifiedCount: 0, totalCount: 0, accounts: [] };
+  }
+  const cleanChains = chainsHex.slice(2);
+  if (cleanChains.length === 0 || cleanChains.length % 64 !== 0) {
+    return { present: true, verifiedCount: 0, totalCount: 0, accounts: [], error: "Malformed accounts-chains" };
+  }
+  const chainIds = [];
+  for (let i = 0; i < cleanChains.length; i += 64) {
+    chainIds.push(BigInt("0x" + cleanChains.slice(i, i + 64)));
+  }
+
+  const dnsName = dnsEncode(ensName);
+  const nowSec = BigInt(Math.floor(Date.now() / 1000));
+  const maxExpirySec = nowSec + BigInt(2 * 366 * 86400);
+  const targets = [];
+
+  for (const cid of chainIds) {
+    const addrsHex = dataRecords?.[`accounts[${cid.toString()}]`];
+    if (!addrsHex || addrsHex === "0x") continue;
+    const cleanAddrs = addrsHex.slice(2);
+    if (cleanAddrs.length % 64 !== 0) continue;
+    for (let i = 0; i < cleanAddrs.length; i += 64) {
+      const addr = "0x" + cleanAddrs.slice(i + 24, i + 64);
+      targets.push({ chainId: cid, address: addr.toLowerCase() });
+    }
+  }
+
+  const results = await Promise.all(
+    targets.map(async ({ chainId, address }) => {
+      const key = `accounts[${chainId.toString()}][${address}]`;
+      try {
+        const res = await sepoliaClient.readContract({
+          address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
+          abi: UNIVERSAL_RESOLVER_ABI,
+          functionName: "resolve",
+          args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "data", args: [node, key] })]
+        });
+        const consentBytes = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "data", data: res[0] });
+        if (!consentBytes || consentBytes === "0x") {
+          return { chainId: Number(chainId), address, verified: false, reason: "missing_consent_record" };
+        }
+        const [expiresAt, signature] = decodeAbiParameters(parseAbiParameters("uint256, bytes"), consentBytes);
+        if (expiresAt === 0n || expiresAt <= nowSec || expiresAt > maxExpirySec) {
+          return { chainId: Number(chainId), address, expiresAt: Number(expiresAt), verified: false, reason: "invalid_expiry" };
+        }
+        const sigValid = await verifyTypedData({
+          address,
+          domain: ENSIP28_SEPOLIA_DOMAIN,
+          types: ENSIP28_CONSENT_TYPES,
+          primaryType: "Consent",
+          message: { node, accountChainId: chainId, account: address, expiresAt },
+          signature
+        });
+        return {
+          chainId: Number(chainId),
+          address,
+          expiresAt: Number(expiresAt),
+          expiresUtc: new Date(Number(expiresAt) * 1000).toISOString(),
+          verified: Boolean(sigValid)
+        };
+      } catch (err) {
+        return { chainId: Number(chainId), address, verified: false, reason: err.message?.slice(0, 80) || "verify_error" };
+      }
+    })
+  );
+
+  const verifiedCount = results.filter((r) => r.verified).length;
+  return {
+    present: true,
+    verifiedCount,
+    totalCount: results.length,
+    allVerified: results.length > 0 && verifiedCount === results.length,
+    accounts: results
+  };
+}
+
 export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TEXT_KEYS, sharedClient = null) {
   const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
   const cleanName = String(ensName || "").trim().toLowerCase();
@@ -248,6 +409,15 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     } catch {}
   }
 
+  const ensip31Parsed = dataRecords["payment-preference"]
+    ? parseEnsip31PaymentPreference(dataRecords["payment-preference"])
+    : null;
+  const ensip28Verified =
+    dataRecords["accounts-chains"]
+      ? await verifyEnsip28OperatedAccounts(cleanName, node, dataRecords, sepoliaClient).catch(() => null)
+      : null;
+  const ensip25Keys = Object.keys(records).filter((k) => k.startsWith("agent-registration[") && records[k] === "1");
+
   const registered = Boolean(
     resolver &&
       resolver !== "0x0000000000000000000000000000000000000000" &&
@@ -263,6 +433,13 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     resolvedAddr,
     records,
     dataRecords,
+    liveStandardsVerification: {
+      ensip25Verified: ensip25Keys.length > 0,
+      ensip25Count: ensip25Keys.length,
+      ensip26LiveEndpoints: Boolean(records["agent-endpoint[mcp]"] && records["agent-endpoint[a2a]"]),
+      ensip28: ensip28Verified,
+      ensip31: ensip31Parsed
+    },
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
     appEnsUrl: `https://explorer.ens.domains/${cleanName}`
   };
@@ -297,9 +474,20 @@ export async function resolveClauseCoverAgentDirectory(sharedClient = null) {
  */
 export async function resolveUnderwriterEnsOverrides(sharedClient = null) {
   const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
-  const deskNames = ["actuary.clausecover.eth", "quant.clausecover.eth", "contrarian.clausecover.eth"];
-  const keys = ["agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId"];
-  const list = await Promise.all(deskNames.map((n) => resolveSepoliaEnsv2Name(n, keys, sepoliaClient)));
+  const deskSpecs = [
+    { name: "actuary.clausecover.eth", agentId: 267 },
+    { name: "quant.clausecover.eth", agentId: 268 },
+    { name: "contrarian.clausecover.eth", agentId: 269 }
+  ];
+  const list = await Promise.all(
+    deskSpecs.map(({ name, agentId }) =>
+      resolveSepoliaEnsv2Name(
+        name,
+        ["agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId", buildEnsip25Key(agentId)],
+        sepoliaClient
+      )
+    )
+  );
   const map = {};
   for (const item of list) map[item.ensName] = item;
   return map;
@@ -348,11 +536,9 @@ export async function mintPolicySubnameOnSepolia({
     const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx });
     if (regRcpt.status !== "success") throw new Error(`ENSv2 subname register reverted for ${fullName}`);
   } catch (e) {
-    // If subname already registered on UserRegistry, continue directly to updating resolver records
-    if (!String(e.message || "").toLowerCase().includes("already")) {
-      const existing = await resolveSepoliaEnsv2Name(fullName, ["policy.id"], publicClient).catch(() => null);
-      if (!existing?.registered) throw e;
-    }
+    // Always verify actual on-chain registration state rather than blindly matching error strings like "already known"
+    const existing = await resolveSepoliaEnsv2Name(fullName, ["policy.id"], publicClient).catch(() => null);
+    if (!existing?.registered) throw e;
   }
 
   // 2. Write canonical policy text records in ONE atomic PermissionedResolver multicall (ENSv2 dns-encoded name!)
@@ -477,6 +663,8 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
       resolver: mRes.resolver,
       resolvedAddr: mRes.resolvedAddr,
       records: Object.keys(mRes.records).length ? mRes.records : sRes?.records || {},
+      dataRecords: sRes?.dataRecords || {},
+      liveStandardsVerification: sRes?.liveStandardsVerification || null,
       universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
       appEnsUrl: `https://app.ens.domains/${cleanName}`,
       mainnetAppEnsUrl: `https://app.ens.domains/${cleanName}`
@@ -496,6 +684,8 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
     resolver: sRes?.resolver || null,
     resolvedAddr: sRes?.resolvedAddr || null,
     records: sRes?.records || {},
+    dataRecords: sRes?.dataRecords || {},
+    liveStandardsVerification: sRes?.liveStandardsVerification || null,
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
     appEnsUrl: `https://explorer.ens.domains/${cleanName}`,
     mainnetAppEnsUrl: `https://app.ens.domains/${cleanName}`
@@ -503,16 +693,17 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
 }
 
 /**
- * Generates the exact canonical ENSIP-25 + Policy Root records payload
+ * Generates the exact canonical ENSIP-25/26 + Policy Root records payload
  * to anchor onto `clausecover.eth` (Sepolia ENSv2 & Mainnet).
  */
 export function buildCanonicalEnsRecords({ hederaDeployment, sepoliaDeployment, appUrl }) {
   const flagship = hederaDeployment?.liveProofs?.policy3_flagship_ampleforth_live;
   const actors = hederaDeployment?.actors;
+  const baseUrl = appUrl || "https://clausecover.pages.dev";
   return {
-    url: appUrl || "https://clausecover.pages.dev",
+    url: baseUrl,
     description:
-      "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
+      "ClauseCover: Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVaultV2 + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
     "policy.flagship.id": "3",
     "policy.flagship.clause":
       "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry.",
@@ -525,8 +716,11 @@ export function buildCanonicalEnsRecords({ hederaDeployment, sepoliaDeployment, 
     "tribunal.labs": actors
       ? JSON.stringify([actors.labA.evmAddress, actors.labB.evmAddress, actors.labC.evmAddress])
       : "[]",
-    "agent-context": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
-    "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/rfq",
+    "agent-context":
+      "ClauseCover: parametric DeFi insurance underwriting and 2-of-3 multi-model claims adjudication across Hedera PolicyVaultV2, Sepolia Uniswap v4, and ENSv2.",
+    "agent-endpoint[mcp]": `${baseUrl}/api/mcp`,
+    "agent-endpoint[a2a]": `${baseUrl}/.well-known/agent.json`,
+    "agent-endpoint[web]": `${baseUrl}/`,
     [buildEnsip25Key(267)]: "1",
     [buildEnsip25Key(268)]: "1",
     [buildEnsip25Key(269)]: "1"

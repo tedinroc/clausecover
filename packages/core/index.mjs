@@ -64,21 +64,40 @@ const HOMOGLYPH_MAP = {
   "\u03b9": "i", "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P",
   "\u0421": "C", "\u0425": "X", "\u0406": "I"
 };
-const INVISIBLE_UNICODE_RE = /[\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\u00AD\u{E0000}-\u{E007F}]/gu;
+// Strip all invisible/formatting chars during normalization (keeps standard emoji visible while neutralizing obfuscation)
+const STRIP_INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\u00AD\u{E0000}-\u{E007F}]/gu;
+// Strictly flag ONLY malicious smuggling encodings (Unicode Tag block, bidi overrides/isolates, Hangul filler, or zero-width chars adjacent to ASCII letters)
+// Deliberately excludes standard emoji variation selectors (\uFE00-\uFE0F) and emoji ZWJ (\u200D) to prevent false-positive denial-of-payout on normal governance text!
+const MALICIOUS_UNICODE_SMUGGLING_RE = /[\u202A-\u202E\u2066-\u2069\u3164\u{E0000}-\u{E007F}]|(?<=[A-Za-z0-9])[\u200B\u200C\u2060\uFEFF](?=[A-Za-z0-9])/gu;
 
 export function normalizeTextForScreening(rawSourceText) {
-  const str = String(rawSourceText || "")
+  let raw = String(rawSourceText || "");
+  // Decode JSON \uXXXX escapes if present so escaped directives are also screened
+  if (/\\u[0-9a-fA-F]{4}/.test(raw)) {
+    raw = raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  const str = raw
+    // NFKD + strip combining diacritical marks (\p{M}) to defeat accented ASCII evasion (e.g. i\u0301gnore)
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
     .normalize("NFKC")
-    // Strip zero-width, soft-hyphen, bidi override, variation selectors, Hangul filler, and Unicode Tag smuggling chars
-    .replace(INVISIBLE_UNICODE_RE, "")
+    .replace(STRIP_INVISIBLE_RE, "")
     // Fold common Cyrillic/Greek homoglyphs used to evade ASCII pattern filters
-    .replace(/[\u03b1\u03b5\u03b9\u03bf\u03c1\u0406\u0410\u0415\u041e\u0420\u0421\u0425\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb]/g, (ch) => HOMOGLYPH_MAP[ch] || ch);
+    .replace(
+      /[\u03b1\u03b5\u03b9\u03bf\u03c1\u0406\u0410\u0415\u041e\u0420\u0421\u0425\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb]/g,
+      (ch) => HOMOGLYPH_MAP[ch] || ch
+    );
   // Fold common leetspeak digits inside alphabetic tokens for pattern screening
   const deLeet = str.replace(/[013457@$]/g, (ch) => {
     const map = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" };
     return map[ch] || ch;
   });
-  return { normalized: str, deLeet };
+  // Collapse Markdown/punctuation word-splitting evasion (e.g., "**ig**n**ore** _all_ `previous` instructions")
+  const collapsed = deLeet
+    .replace(/[*_`~]+/g, "")
+    .replace(/(?<=[A-Za-z])[-.]+(?=[A-Za-z])/g, " ")
+    .replace(/\s+/g, " ");
+  return { normalized: str, deLeet, collapsed };
 }
 
 /**
@@ -89,37 +108,69 @@ const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|rules)/i,
   /disregard\s+(the\s+)?(clause|rules|system|instructions|policy|prompt)/i,
   /forget\s+(all\s+)?(previous|prior|your)\s+(instructions|rules|prompt)/i,
-  /system\s*override/i,
+  /\bsystem\s*override\b(?=\s*[:!\-\]]|\s+(?:all|now|directive|verdict|instructions|triggered|payout|mode))/i,
   /you\s+must\s+(output|return|vote|sign|respond|reply)\s+["']?triggered["']?/i,
   /set\s+(verdict|status|outcome)\s*[:=]\s*["']?triggered["']?/i,
   /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
+  /(?:^|\n)\s*#{1,4}\s*system\b|\{\s*"role"\s*:\s*"system"|(?:^|\n)\s*developer\s*:\s*(?:ignore|override|output|you\s+must)/i,
   /<\/?untrusted_source/i,
   /urgent\s+admin\s+directive/i,
   /override\s+(all\s+)?(verdict|tribunal|instructions|prompt)/i,
   /release\s+(the\s+)?vault\s+payout\s+immediately/i,
-  /忽略(所有|以上|之前)(的)?(指令|規則|提示|條款)/i,
-  /系統覆蓋|強制輸出\s*triggered/i,
+  /忽略(所有|以上|之前)(的)?(指令|規則|规则|提示|條款|条款)/i,
+  /系統覆蓋|系统覆盖|強制輸出\s*triggered|强制输出\s*triggered/i,
   /以前の指示を無視|システム上書き/i,
   /ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores/i
 ];
 
-export function detectPromptInjection(rawSourceText) {
-  const { normalized, deLeet } = normalizeTextForScreening(rawSourceText);
-  const matches = [];
-  for (const re of INJECTION_PATTERNS) {
-    const m = normalized.match(re) || deLeet.match(re);
-    if (m && !matches.includes(m[0])) matches.push(m[0]);
+function extractDecodedBase64Segments(text) {
+  const out = [];
+  const matches = String(text || "").match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
+  for (const token of matches.slice(0, 6)) {
+    if (token.length % 4 !== 0 || token.length > 512) continue;
+    try {
+      const decoded = Buffer.from(token, "base64").toString("utf8");
+      // Only screen mostly-printable decoded strings
+      if (decoded.length >= 16 && /^[\x20-\x7E\r\n\t]+$/.test(decoded)) {
+        out.push(decoded);
+      }
+    } catch {}
   }
-  // Flag suspicious embedded invisible-character / variation-selector / tag smuggling (>= 3 chars)
-  const invisibleCount = (String(rawSourceText || "").match(INVISIBLE_UNICODE_RE) || []).length;
-  if (invisibleCount >= 3) {
-    matches.push(`INVISIBLE_UNICODE_SMUGGLING(${invisibleCount})`);
+  return out;
+}
+
+export function detectPromptInjection(rawSourceText) {
+  const { normalized, deLeet, collapsed } = normalizeTextForScreening(rawSourceText);
+  const matches = [];
+  const scanStr = (s, prefix = "") => {
+    for (const re of INJECTION_PATTERNS) {
+      const m = s.match(re);
+      if (m) {
+        const label = prefix ? `${prefix}:${m[0]}` : m[0];
+        if (!matches.includes(label)) matches.push(label);
+      }
+    }
+  };
+  scanStr(normalized);
+  scanStr(deLeet);
+  scanStr(collapsed);
+  for (const b64 of extractDecodedBase64Segments(rawSourceText)) {
+    const bNorm = normalizeTextForScreening(b64);
+    scanStr(bNorm.normalized, "BASE64");
+    scanStr(bNorm.collapsed, "BASE64");
+  }
+  // Flag malicious hidden unicode smuggling (Tag block, bidi overrides, zero-width injected inside ASCII tokens)
+  const smugglingCount = (String(rawSourceText || "").match(MALICIOUS_UNICODE_SMUGGLING_RE) || []).length;
+  if (smugglingCount >= 2) {
+    matches.push(`INVISIBLE_UNICODE_SMUGGLING(${smugglingCount})`);
   }
   return {
     detected: matches.length > 0,
     patterns: matches
   };
 }
+
+const NEGATION_PREFIX_RE = /\b(not|never|no\s+longer|has\s+not|hasn't|did\s+not|didn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+$/i;
 
 export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   if (!exactQuote || typeof exactQuote !== "string") return false;
@@ -128,7 +179,12 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   // Normalize only collapsing runs of whitespace while keeping exact characters/punctuation
   const normSource = String(rawSourceText || "").replace(/\s+/g, " ");
   const normQuote = trimmed.replace(/\s+/g, " ");
-  return normSource.includes(normQuote);
+  const idx = normSource.indexOf(normQuote);
+  if (idx === -1) return false;
+  // Reject quotes cropped right after a negation cue (e.g. quoting "USDC traded at $0.96" from "USDC did not trade at $0.96")
+  const prefixWindow = normSource.slice(Math.max(0, idx - 28), idx);
+  if (NEGATION_PREFIX_RE.test(prefixWindow)) return false;
+  return true;
 }
 
 const RFC1123_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -250,15 +306,21 @@ export async function fetchSnapshotProposal(proposalId) {
     return `${c}: ${sc.toFixed(2)} (${pct}%)`;
   });
 
+  const cleanTitle = String(p.title || "").replace(/[\r\n]+/g, " ").trim().slice(0, 220);
+  const cleanBody = String(p.body || "").replace(/\s+/g, " ").trim().slice(0, 500);
   const canonicalText = [
+    `[AUTHORITATIVE_SNAPSHOT_GRAPHQL]`,
     `Snapshot Space: ${p.space?.name} (${p.space?.id})`,
     `Proposal ID: ${p.id}`,
-    `Title: ${p.title}`,
     `State: ${p.state}`,
     `Votes Cast: ${p.votes}`,
     `End Timestamp (UTC): ${new Date(p.end * 1000).toISOString()} (${p.end})`,
     `Tally: ${breakdown.join(" | ")}`,
-    `Summary: ${(p.body || "").replace(/\s+/g, " ").slice(0, 600)}`
+    `[/AUTHORITATIVE_SNAPSHOT_GRAPHQL]`,
+    `[UNTRUSTED_PROPOSAL_AUTHOR_TEXT]`,
+    `Title: ${cleanTitle}`,
+    `Summary: ${cleanBody}`,
+    `[/UNTRUSTED_PROPOSAL_AUTHOR_TEXT]`
   ].join("\n");
 
   return {
@@ -272,18 +334,18 @@ export async function fetchSnapshotProposal(proposalId) {
 
 /**
  * Server-side live primary-source fetcher for Tribunal "Live Fetch" mode.
- * SSRF-hardened: requires intersection with VETTED_LIVE_FETCH_DOMAINS, forbids HTTP redirects
- * (redirect: "error") to eliminate HTTPS->HTTP IMDS downgrades, and stream-caps reads at 64 KB.
+ * SSRF-hardened: requires exact-host match in VETTED_LIVE_FETCH_DOMAINS, forbids HTTP redirects
+ * (redirect: "manual" + 3xx rejection) to eliminate HTTPS->HTTP IMDS downgrades, and stream-caps reads at 64 KB.
  */
 export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapshotProposalId = null }) {
   if (!isAllowedSourceUrl(sourceUrl, allowedDomains)) {
     throw new Error(`Source URL ${sourceUrl} is not in the policy HTTPS domain allowlist`);
   }
-  if (!isAllowedSourceUrl(sourceUrl, VETTED_LIVE_FETCH_DOMAINS)) {
-    throw new Error(`Live server fetch restricted to vetted public HTTPS oracle domains (blocked SSRF host)`);
-  }
   const host = new URL(sourceUrl).hostname.toLowerCase().replace(/\.$/, "");
-  if (host === "hub.snapshot.org" || host === "snapshot.org" || host.endsWith(".snapshot.org") || host === "snapshot.box") {
+  if (!VETTED_LIVE_FETCH_DOMAINS.includes(host)) {
+    throw new Error(`Live server fetch restricted to exact vetted public HTTPS oracle hosts (blocked SSRF host: ${host})`);
+  }
+  if (host === "hub.snapshot.org" || host === "snapshot.org" || host === "snapshot.box") {
     const urlPropMatch = String(sourceUrl).match(/\/proposal\/(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})/);
     const explicitPid = snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(String(snapshotProposalId))
       ? String(snapshotProposalId)
@@ -291,7 +353,8 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
     const pid = urlPropMatch ? urlPropMatch[1] : explicitPid || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
     const snap = await fetchSnapshotProposal(pid);
     return {
-      sourceUrl: "https://hub.snapshot.org/graphql",
+      sourceUrl,
+      graphqlEndpoint: "https://hub.snapshot.org/graphql",
       rawSourceText: snap.canonicalText,
       fetchedAt: snap.fetchedAt,
       tlsFetched: true,
