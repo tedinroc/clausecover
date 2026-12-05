@@ -68,9 +68,24 @@ export async function callFrontierModel({
   const baseHeaders = {
     "Content-Type": "application/json",
     "User-Agent": USER_AGENT,
-    "x-opencode-session": sessionId || `clausecover-${provider}`
+    "x-opencode-session": sessionId || `clausecover-${provider}-${crypto.randomUUID().slice(0, 8)}`
   };
   const signal = AbortSignal.timeout(timeoutMs);
+
+  async function parseJsonOrThrow(r) {
+    const text = await r.text();
+    let j = null;
+    try {
+      j = JSON.parse(text);
+    } catch {}
+    if (!r.ok) {
+      throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || text.slice(0, 180)}`);
+    }
+    if (!j || typeof j !== "object") {
+      throw new Error(`${profile.model} returned non-JSON response (${text.slice(0, 120)})`);
+    }
+    return j;
+  }
 
   if (profile.protocol === "anthropic-messages") {
     const r = await fetch(profile.url, {
@@ -89,8 +104,7 @@ export async function callFrontierModel({
       signal
     });
     httpStatus = r.status;
-    const j = await r.json();
-    if (!r.ok) throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || JSON.stringify(j).slice(0, 180)}`);
+    const j = await parseJsonOrThrow(r);
     const textBlock = (j.content || []).find((b) => b.type === "text");
     rawText = textBlock?.text || "";
   } else if (profile.protocol === "openai-responses") {
@@ -109,8 +123,7 @@ export async function callFrontierModel({
       signal
     });
     httpStatus = r.status;
-    const j = await r.json();
-    if (!r.ok) throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || JSON.stringify(j).slice(0, 180)}`);
+    const j = await parseJsonOrThrow(r);
     rawText =
       j.output_text ||
       j.output?.find((o) => o.type === "message")?.content?.find((c) => c.text)?.text ||
@@ -135,8 +148,7 @@ export async function callFrontierModel({
       signal
     });
     httpStatus = r.status;
-    const j = await r.json();
-    if (!r.ok) throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || JSON.stringify(j).slice(0, 180)}`);
+    const j = await parseJsonOrThrow(r);
     rawText = j.choices?.[0]?.message?.content || "";
   }
 

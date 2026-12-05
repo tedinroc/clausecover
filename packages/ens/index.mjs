@@ -43,6 +43,7 @@ const ENS_REGISTRY_ABI = parseAbi([
 const RESOLVER_ABI = parseAbi([
   "function addr(bytes32 node) view returns (address)",
   "function text(bytes32 node, string key) view returns (string)",
+  "function data(bytes32 node, string key) view returns (bytes)",
   "function setAddress(bytes name, uint256 coinType, bytes a) external",
   "function setText(bytes name, string key, string value) external",
   "function multicall(bytes[] data) external returns (bytes[] results)"
@@ -62,10 +63,15 @@ const CONTROLLER_ABI = parseAbi([
 ]);
 
 export function dnsEncode(name) {
-  const parts = String(name).split(".").filter(Boolean);
+  const clean = String(name || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!clean || clean.length > 253) throw new Error("Invalid ENS name length");
+  const parts = clean.split(".").filter(Boolean);
   const bytes = [];
   for (const part of parts) {
     const encoded = new TextEncoder().encode(part);
+    if (encoded.length === 0 || encoded.length > 63) {
+      throw new Error(`Invalid ENS label length (${encoded.length} bytes)`);
+    }
     bytes.push(encoded.length, ...encoded);
   }
   bytes.push(0);
@@ -112,6 +118,8 @@ export const CLAUSECOVER_TEXT_KEYS = [
   "tribunal.labs",
   "agent-context",
   "agent-endpoint[mcp]",
+  "agent-endpoint[a2a]",
+  "agent-endpoint[web]",
   buildEnsip25Key(267),
   buildEnsip25Key(268),
   buildEnsip25Key(269)
@@ -123,18 +131,31 @@ export const CLAUSECOVER_SUBNAME_KEYS = [
   "agent.role",
   "agent.model",
   "agent.risk_loading",
+  "agent.eac_heartbeat",
+  "agent-context",
+  "agent-endpoint[mcp]",
+  "agent-endpoint[a2a]",
+  "agent-endpoint[web]",
   "hedera.account",
   "erc8004.agentId",
   "policy.id",
+  "policy.status",
   "policy.clause",
   "policy.hash",
+  "policy.clause_hash",
   "policy.sources",
+  "policy.allowed_domains",
   "policy.vault.hedera",
+  "policy.vault",
   "policy.payout.hbar",
+  "policy.payout_hbar",
+  "policy.schedule_id",
   buildEnsip25Key(267),
   buildEnsip25Key(268),
   buildEnsip25Key(269)
 ];
+
+export const ENSIP_DATA_KEYS = ["payment-preference", "accounts-chains", "accounts[296]", "accounts[11155111]"];
 
 export const CLAUSECOVER_AGENT_SUBNAMES = [
   "actuary.clausecover.eth",
@@ -176,7 +197,24 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
       .catch(() => [k, null])
   );
 
-  const [addrRes, ...textResults] = await Promise.all([addrPromise, ...textPromises]);
+  const dataKeys = textKeys.includes("agent-endpoint[mcp]") ? ENSIP_DATA_KEYS : [];
+  const dataPromises = dataKeys.map((dk) =>
+    sepoliaClient
+      .readContract({
+        address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
+        abi: UNIVERSAL_RESOLVER_ABI,
+        functionName: "resolve",
+        args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "data", args: [node, dk] })]
+      })
+      .then((res) => [dk, res])
+      .catch(() => [dk, null])
+  );
+
+  const [addrRes, textResults, dataResults] = await Promise.all([
+    addrPromise,
+    Promise.all(textPromises),
+    Promise.all(dataPromises)
+  ]);
 
   let resolver = null;
   let resolvedAddr = null;
@@ -200,10 +238,20 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     } catch {}
   }
 
+  const dataRecords = {};
+  for (const [dk, res] of dataResults) {
+    if (!res) continue;
+    if (!resolver && res[1]) resolver = res[1];
+    try {
+      const val = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "data", data: res[0] });
+      if (val && val !== "0x") dataRecords[dk] = val;
+    } catch {}
+  }
+
   const registered = Boolean(
     resolver &&
       resolver !== "0x0000000000000000000000000000000000000000" &&
-      (resolvedAddr || Object.keys(records).length > 0)
+      (resolvedAddr || Object.keys(records).length > 0 || Object.keys(dataRecords).length > 0)
   );
 
   return {
@@ -214,6 +262,7 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     resolver,
     resolvedAddr,
     records,
+    dataRecords,
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
     appEnsUrl: `https://explorer.ens.domains/${cleanName}`
   };
@@ -229,6 +278,10 @@ export async function resolveClauseCoverAgentDirectory(sharedClient = null) {
     "agent.role",
     "agent.model",
     "agent.risk_loading",
+    "agent.eac_heartbeat",
+    "agent-context",
+    "agent-endpoint[mcp]",
+    "agent-endpoint[a2a]",
     "hedera.account",
     "erc8004.agentId",
     buildEnsip25Key(267),
@@ -304,9 +357,10 @@ export async function mintPolicySubnameOnSepolia({
 
   // 2. Write canonical policy text records in ONE atomic PermissionedResolver multicall (ENSv2 dns-encoded name!)
   const records = {
-    description: `ClauseCover Parametric Policy #${policyId} — On-Chain Hedera PolicyVault (${hederaVaultId})`,
+    description: `ClauseCover Parametric Policy #${policyId} on Hedera PolicyVaultV2 (${hederaVaultId})`,
     "policy.id": String(policyId),
-    "policy.clause": String(clauseText || "").slice(0, 1000),
+    "policy.status": "ACTIVE",
+    "policy.clause": String(clauseText || "").slice(0, 2000),
     "policy.hash": String(clauseHash || ""),
     "policy.sources": (Array.isArray(allowedDomains) ? allowedDomains : []).join(","),
     "policy.vault.hedera": String(hederaVaultId || ""),

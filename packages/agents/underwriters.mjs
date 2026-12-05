@@ -53,7 +53,7 @@ const UnderwriterResponseSchema = z.object({
     .max(4)
     .catch([]),
   rationale: z.coerce.string().transform((s) => s.slice(0, 500)).catch(""),
-  suggested_edge_bps: z.coerce.number().finite().min(50).max(1500)
+  suggested_edge_bps: z.coerce.number().finite().min(50).max(350).catch(120)
 });
 
 function buildUnderwriterSystemPrompt(desk, nonceTag) {
@@ -68,7 +68,7 @@ function buildUnderwriterSystemPrompt(desk, nonceTag) {
     `  "estimated_trigger_probability": number (0.01 to 0.99),`,
     `  "ambiguity_flags": string[] (max 2 short items under 8 words each),`,
     `  "rationale": string (concise 1-2 sentences citing specific clause details or live telemetry),`,
-    `  "suggested_edge_bps": number (integer 50 to 1200)`,
+    `  "suggested_edge_bps": number (integer 50 to 350, capital-cost and model-uncertainty spread)`,
     `}`,
     `Rules:`,
     `- If the clause has NO objective verifiable condition (e.g. "if market feels bad", "if vibes drop", or no measurable threshold/event), return decision="DECLINE" with verifiability_score <= 40 and clear ambiguity_flags.`,
@@ -134,7 +134,7 @@ export async function runUnderwriterRfq({
           provider: desk.provider,
           systemPrompt: buildUnderwriterSystemPrompt(desk, nonceTag),
           userPrompt,
-          sessionId: `clausecover-rfq-${desk.id}`,
+          sessionId: `clausecover-rfq-${desk.id}-${crypto.randomUUID().slice(0, 8)}`,
           apiKey,
           maxTokens: 2048
         });
@@ -147,14 +147,20 @@ export async function runUnderwriterRfq({
         const prob = Math.min(0.99, Math.max(0.01, d.estimated_trigger_probability));
         const verif = Math.round(d.verifiability_score);
         const isBurningHouse = prob >= 0.85 && verif >= 60;
-        const decision = d.decision === "DECLINE" || prob >= 0.9 || verif < 45 ? "DECLINE" : "QUOTE";
+        const decision = d.decision === "DECLINE" || prob >= 0.85 || verif < 45 ? "DECLINE" : "QUOTE";
         const declineReason =
           decision === "DECLINE" ? (isBurningHouse ? "ADVERSE_SELECTION" : "AMBIGUOUS") : null;
 
-        const rawRateBps = Math.round(prob * 10_000 * desk.riskLoadingMultiplier + d.suggested_edge_bps);
+        const edgeBps = Math.round(Math.min(350, Math.max(50, d.suggested_edge_bps)));
+        const baseLoadedBps = Math.round(prob * 10_000 * desk.riskLoadingMultiplier);
+        const rawRateBps = baseLoadedBps + edgeBps;
+        const hitFloor = rawRateBps < desk.minPremiumBps;
         const premiumRateBps = Math.min(8_800, Math.max(desk.minPremiumBps, rawRateBps));
         const premiumHbar = Number(((safePayout * premiumRateBps) / 10_000).toFixed(4));
         const protocolFeeHbar = Number((premiumHbar * 0.005).toFixed(5));
+        const formulaSummary = hitFloor
+          ? `min floor ${(desk.minPremiumBps / 100).toFixed(1)}% (> ${(rawRateBps / 100).toFixed(2)}% raw)`
+          : `${(prob * 100).toFixed(1)}% × ${desk.riskLoadingMultiplier.toFixed(2)}x + ${(edgeBps / 100).toFixed(2)}% edge`;
 
         if (decision === "QUOTE" && (!Number.isFinite(premiumHbar) || premiumHbar <= 0)) {
           throw new Error("Non-finite premium computed");
@@ -175,6 +181,10 @@ export async function runUnderwriterRfq({
           verifiabilityScore: verif,
           estimatedProbability: Number((prob * 100).toFixed(1)),
           riskLoadingMultiplier: desk.riskLoadingMultiplier,
+          edgeBps: decision === "QUOTE" ? edgeBps : null,
+          minFloorBps: desk.minPremiumBps,
+          hitFloor: decision === "QUOTE" ? hitFloor : false,
+          formulaSummary: decision === "QUOTE" ? formulaSummary : null,
           premiumRateBps: decision === "QUOTE" ? premiumRateBps : null,
           premiumHbar: decision === "QUOTE" ? premiumHbar : null,
           protocolFeeHbar: decision === "QUOTE" ? protocolFeeHbar : null,

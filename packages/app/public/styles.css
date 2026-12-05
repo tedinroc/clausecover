@@ -1298,3 +1298,41 @@ code { font-family: var(--mono); font-size: 0.88em; }
   .bid-top { flex-direction: column; align-items: flex-start; gap: 6px; }
   .bid-price-col { text-align: left; }
 }
+
+/* v2.2 additions: Tab 3 vault telemetry, autonomous hedge box, non-breaking swap chips */
+.vault-telemetry-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--paper-alt, #f5f2eb);
+}
+.vault-telemetry-bar .trio-cell {
+  padding: 10px 14px;
+  border-right: 1px solid var(--border);
+}
+.vault-telemetry-bar .trio-cell:last-child {
+  border-right: 0;
+}
+.hedge-agent-box {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: #faf7f0;
+}
+.hedge-agent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.hedge-agent-desc {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+.swap-chip {
+  display: inline-block;
+  white-space: nowrap;
+  margin-right: 6px;
+}

@@ -44,7 +44,7 @@ function esc(str) {
 function safeHttpsUrl(url) {
   try {
     const u = new URL(String(url || ""));
-    return u.protocol === "https:" || u.protocol === "http:" ? u.href : "#";
+    return u.protocol === "https:" ? esc(u.href) : "#";
   } catch {
     return "#";
   }
@@ -551,7 +551,7 @@ function renderPolicySelect() {
     merged
       .map(
         (p) =>
-          `<option value="${p.policyId}">${esc(
+          `<option value="${esc(p.policyId)}">${esc(
             t("policy_session_opt", {
               id: p.policyId,
               desk: p.winningDesk || "AI Underwriter",
@@ -580,20 +580,24 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     const sess = (state.status?.sessionPolicies || []).find((x) => x.policyId === pid);
     const ensName = sess?.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = ensName;
-    if ($("chkExecutePayout")) $("chkExecutePayout").checked = true;
-    // Load-bearing ENSv2 hydration: resolve policy-<id>.clausecover.eth live to hydrate clauseText & allowedDomains!
+    if ($("chkExecutePayout")) $("chkExecutePayout").checked = pid >= 6;
+    const evalBtn = $("btnEvaluateClaim");
+    if (evalBtn) evalBtn.disabled = true;
     try {
       const r = await fetch(`/api/ens/resolve?name=${encodeURIComponent(ensName)}&network=sepolia`);
       const d = await r.json();
       const rec = d?.resolved?.records || {};
       if (rec["policy.clause"]) {
         $("claimClauseText").value = rec["policy.clause"];
-        if (sess && rec["policy.sources"]) {
-          sess.allowedDomains = String(rec["policy.sources"]).split(",").map((x) => x.trim()).filter(Boolean);
+        const srcList = rec["policy.sources"] || rec["policy.allowed_domains"];
+        if (sess && srcList) {
+          sess.allowedDomains = String(srcList).split(",").map((x) => x.trim()).filter(Boolean);
         }
         applyClaimScenario("valid", rec["policy.clause"]);
       }
-    } catch {}
+    } catch {} finally {
+      if (evalBtn) evalBtn.disabled = false;
+    }
   }
 });
 
@@ -619,6 +623,8 @@ async function loadStatus() {
       $("statCollateral").textContent = `${activeExp} HBAR`;
       $("statCollateral").title = `Active exposure: ${activeExp} HBAR · Cumulative bound: ${cumLock} HBAR`;
       $("statPremiums").textContent = `${data.vaultLive.underwriterStats.totalPremiumsEarnedHbar} HBAR`;
+      if ($("tab3ActiveExposure")) $("tab3ActiveExposure").textContent = `${activeExp} HBAR`;
+      if ($("tab3GasTank")) $("tab3GasTank").textContent = `${data.vaultLive.availableGasTankHbar} HBAR`;
     }
 
     renderV4Section(data);
@@ -717,13 +723,14 @@ function renderQuotes(rfq) {
           : t("bid_flag_ambiguous");
         metricLine = `${esc(t("bid_flags_prefix"))}${esc(flags)}`;
       } else {
+        const formulaPart = q.formulaSummary ? ` · [${q.formulaSummary}]` : "";
         metricLine = esc(
           t("bid_metric_fmt", {
             prob: q.estimatedProbability,
             load: q.riskLoadingMultiplier,
             verif: q.verifiabilityScore,
             ensTag
-          })
+          }) + formulaPart
         );
       }
 
@@ -966,6 +973,10 @@ function renderTribunalResult(data) {
       extras.push(
         `<a class="mono-link" href="${safeHttpsUrl(data.v4ShieldAutoSurge.etherscanTxUrl)}" target="_blank" rel="noreferrer">${esc(t("ruling_v4_surge_link"))}</a>`
       );
+    } else if (data.v4ShieldAutoSurge?.error) {
+      extras.push(`<span class="mono-alert">v4 relay: ${esc(data.v4ShieldAutoSurge.error)}</span>`);
+    } else if (data.v4ShieldAutoSurge?.reason) {
+      extras.push(`<span class="mono-muted">v4 relay: ${esc(data.v4ShieldAutoSurge.reason)}</span>`);
     }
     headline.innerHTML = `${esc(t("ruling_verified", { n: ev.quorumAchieved }))}${extras.length ? "<br/>" + extras.join(" · ") : ""}`;
   } else if (ev.consensusOutcome === "BLOCKED_PROMPT_INJECTION") {
@@ -1144,20 +1155,20 @@ function renderV4Section(data) {
   const swaps = pool?.liveSwaps || {};
   const swapLinks = [
     swaps.calm_500pips
-      ? `<a href="${safeHttpsUrl(swaps.calm_500pips.etherscanUrl)}" target="_blank" rel="noreferrer">CALM 0.05% (${esc(swaps.calm_500pips.amount1)} out) ↗</a>`
+      ? `<span class="swap-chip"><a href="${safeHttpsUrl(swaps.calm_500pips.etherscanUrl)}" target="_blank" rel="noreferrer">CALM 0.05% (${esc(swaps.calm_500pips.amount1)} out) ↗</a></span>`
       : null,
     swaps.triggered_toxic_15000pips
-      ? `<a href="${safeHttpsUrl(swaps.triggered_toxic_15000pips.etherscanUrl)}" target="_blank" rel="noreferrer">TOXIC 1.50% (${esc(swaps.triggered_toxic_15000pips.amount1)} out) ↗</a>`
+      ? `<span class="swap-chip"><a href="${safeHttpsUrl(swaps.triggered_toxic_15000pips.etherscanUrl)}" target="_blank" rel="noreferrer">TOXIC 1.50% (${esc(swaps.triggered_toxic_15000pips.amount1)} out) ↗</a></span>`
       : null,
     swaps.triggered_counterflow_500pips
-      ? `<a href="${safeHttpsUrl(swaps.triggered_counterflow_500pips.etherscanUrl)}" target="_blank" rel="noreferrer">RESTORE 0.05% (${esc(swaps.triggered_counterflow_500pips.amount0)} out) ↗</a>`
+      ? `<span class="swap-chip"><a href="${safeHttpsUrl(swaps.triggered_counterflow_500pips.etherscanUrl)}" target="_blank" rel="noreferrer">RESTORE 0.05% (${esc(swaps.triggered_counterflow_500pips.amount0)} out) ↗</a></span>`
       : null,
     swaps.elevated_3000pips
-      ? `<a href="${safeHttpsUrl(swaps.elevated_3000pips.etherscanUrl)}" target="_blank" rel="noreferrer">ELEV 0.30% (${esc(swaps.elevated_3000pips.amount1)} out) ↗</a>`
+      ? `<span class="swap-chip"><a href="${safeHttpsUrl(swaps.elevated_3000pips.etherscanUrl)}" target="_blank" rel="noreferrer">ELEV 0.30% (${esc(swaps.elevated_3000pips.amount1)} out) ↗</a></span>`
       : null
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" ");
 
   const ttlHrs = live?.surgeTtlSec ? Math.round(live.surgeTtlSec / 3600) : 24;
   $("v4MetaList").innerHTML = `
@@ -1258,7 +1269,7 @@ function renderProofs(data) {
   const ercHtml = erc?.agents?.length
     ? `Registry: <a href="${safeHttpsUrl(erc.hashscanRegistryUrl)}" target="_blank" rel="noreferrer">${esc(shortHex(erc.registryAddress, 10, 6))} ↗</a> · ` +
       erc.agents
-        .map((a) => `<a href="${safeHttpsUrl(a.hashscanTxUrl)}" target="_blank" rel="noreferrer">#${a.agentId} (${esc(a.deskId)}) ↗</a>`)
+        .map((a) => `<a href="${safeHttpsUrl(a.hashscanTxUrl)}" target="_blank" rel="noreferrer">#${esc(a.agentId)} (${esc(a.deskId)}) ↗</a>`)
         .join(" · ")
     : "—";
 
@@ -1324,6 +1335,14 @@ function renderProofs(data) {
       )
     : "";
 
+  const p3LiveRow = (data.vaultLive?.policies || []).find((x) => Number(x.id) === Number(p3.policyId));
+  const p3LiveStatus = p3LiveRow?.status || "ACTIVE";
+  const p3StampCls = p3LiveStatus === "PAID_OUT" ? "stamp-emerald" : p3LiveStatus === "EXPIRED_REFUNDED" ? "stamp-neutral" : "stamp-ochre";
+  const p3BadgeText = p3LiveStatus === "ACTIVE" ? t("proof_03_badge") : p3LiveStatus;
+  const p5 = data.hedera?.policy5_judging_active_depeg;
+  const p5LiveRow = p5 ? (data.vaultLive?.policies || []).find((x) => Number(x.id) === Number(p5.policyId)) : null;
+  const p5LiveStatus = p5LiveRow?.status || "ACTIVE";
+
   const cards = [
     `<div class="bid-row is-winner">
       <div class="bid-top">
@@ -1345,7 +1364,7 @@ function renderProofs(data) {
     `<div class="bid-row">
       <div class="bid-top">
         <div class="bid-name">${esc(t("proof_03_title"))}</div>
-        <span class="stamp stamp-ochre">${esc(t("proof_03_badge"))}</span>
+        <span class="stamp ${p3StampCls}">${esc(p3BadgeText)}</span>
       </div>
       <div class="bid-meta">
         ENSv2: <a href="https://explorer.ens.domains/policy-3.clausecover.eth" target="_blank" rel="noreferrer">policy-3.clausecover.eth ↗</a> ·
@@ -1354,6 +1373,24 @@ function renderProofs(data) {
       </div>
       <p class="bid-rationale">${p3DescHtml}</p>
     </div>`,
+
+    ...(p5
+      ? [
+          `<div class="bid-row is-winner">
+            <div class="bid-top">
+              <div class="bid-name">Proof 05: Active Multi-Day Depeg Cover (#${esc(p5.policyId)})</div>
+              <span class="stamp ${p5LiveStatus === "ACTIVE" ? "stamp-emerald" : "stamp-ochre"}">${esc(p5LiveStatus)} · DEC 14 UTC</span>
+            </div>
+            <div class="bid-meta">
+              ENSv2: <a href="https://explorer.ens.domains/policy-${esc(p5.policyId)}.clausecover.eth" target="_blank" rel="noreferrer">policy-${esc(p5.policyId)}.clausecover.eth ↗</a> ·
+              Trigger: <a href="${safeHttpsUrl(p5.triggerAccount?.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p5.triggerAccount?.accountId)} ↗</a> ·
+              Schedule: <a href="${safeHttpsUrl(p5.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p5.payoutScheduleId)} ↗</a> ·
+              HCS <strong>#${esc(p5.hcsSequence)}</strong>
+            </div>
+            <p class="bid-rationale">Locked ${esc(p5.payoutHbar)} HBAR collateral with native nested KeyList + HIP-1215 auto-expiry scheduled for <code>${esc(p5.expiryUtc)}</code> (survives entire ETHGlobal judging week).</p>
+          </div>`
+        ]
+      : []),
 
     `<div class="bid-row is-winner">
       <div class="bid-top">
@@ -1454,8 +1491,45 @@ function renderEnsView(data) {
     )
     .join("");
 
+  const stdBox = $("ensStandardsBox");
+  const std = ensManifest?.ensv2Standards;
+  if (stdBox && std) {
+    const stdRows = [
+      {
+        k: "ENSIP-25 (ERC-7930 ↔ ERC-8004)",
+        html: `Bidirectional verified · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
+      },
+      {
+        k: "ENSIP-26 (Live MCP & A2A)",
+        html: `<a href="/api/mcp" target="_blank" rel="noreferrer">/api/mcp (JSON-RPC 2.0) ↗</a> · <a href="/.well-known/agent.json" target="_blank" rel="noreferrer">/.well-known/agent.json ↗</a>`
+      },
+      {
+        k: "ENSIP-28 (Signed Consent)",
+        html: `EIP-712 Domain <code>${esc(shortHex(std.ensip28?.domainSeparator, 10, 6))}</code> · Chains <code>296, 11155111</code> · <a href="${safeHttpsUrl(std.ensip26?.etherscanTxUrl)}" target="_blank" rel="noreferrer">Multicall Tx ↗</a>`
+      },
+      {
+        k: "ENSIP-31 (Payment Prefs)",
+        html: `ERC-7930 <code>${esc(std.ensip31?.paymentPreferenceHex || "")}</code> (HBAR + Sepolia ETH)`
+      },
+      {
+        k: "ENSv2 EAC Delegation",
+        html: `<code>grantSetterRoles</code> (<a href="${safeHttpsUrl(std.eacDelegation?.etherscanGrantTxUrl)}" target="_blank" rel="noreferrer">Grant Tx ↗</a>) · Non-deployer agent self-update (<a href="${safeHttpsUrl(std.eacDelegation?.etherscanSelfUpdateTxUrl)}" target="_blank" rel="noreferrer">labA Tx ↗</a>) · Unauthorized key blocked`
+      }
+    ];
+    stdBox.innerHTML = stdRows
+      .map(
+        (r) => `
+        <div class="kv-row">
+          <span class="kv-key">${esc(r.k)}</span>
+          <span class="kv-val">${r.html}</span>
+        </div>`
+      )
+      .join("");
+  }
+
   // Agent subname directory (kept live whenever clausecover.eth directory is present)
   const dir = data.agentDirectory || [];
+  const ercAgents = state.status?.erc8004?.agents || state.status?.hedera?.erc8004?.agents || [];
   if (dir.length) {
     $("ensSubnamesBox").removeAttribute("data-i18n");
     $("ensSubnamesBox").innerHTML = dir
@@ -1463,12 +1537,19 @@ function renderEnsView(data) {
         const model = s.records?.["agent.model"] || "";
         const rawLoad = s.records?.["agent.risk_loading"] ? String(s.records["agent.risk_loading"]).replace(/x$/i, "") : "";
         const load = rawLoad ? ` · ${rawLoad}x` : "";
-        const erc = s.records?.["erc8004.agentId"] ? ` · ERC-8004 #${s.records["erc8004.agentId"]}` : "";
+        const ercId = s.records?.["erc8004.agentId"];
+        const ercRec = ercId ? ercAgents.find((a) => String(a.agentId) === String(ercId)) : null;
+        const ercHtmlPart = ercId
+          ? ercRec?.hashscanTxUrl
+            ? ` · <a href="${safeHttpsUrl(ercRec.hashscanTxUrl)}" target="_blank" rel="noreferrer">ERC-8004 #${esc(ercId)} ↗</a>`
+            : ` · ERC-8004 #${esc(ercId)}`
+          : "";
+        const eacTag = s.records?.["agent.eac_heartbeat"] ? " · EAC ✓" : "";
         const addrStr = s.resolvedAddr ? ` · ${shortHex(s.resolvedAddr, 6, 4)}` : "";
         return `
           <div class="kv-row">
             <span class="kv-key"><a href="${safeHttpsUrl(s.appEnsUrl)}" target="_blank" rel="noreferrer">${esc(s.ensName)} ↗</a></span>
-            <span class="kv-val">${s.registered ? esc(`${model}${load}${erc}${addrStr}`) : esc(t("ens_sub_unresolved"))}</span>
+            <span class="kv-val">${s.registered ? `${esc(`${model}${load}${eacTag}${addrStr}`)}${ercHtmlPart}` : esc(t("ens_sub_unresolved"))}</span>
           </div>`;
       })
       .join("");
@@ -1557,6 +1638,36 @@ async function loadHcsMessages() {
     $("hcsMessagesBox").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;
   }
 }
+
+$("btnHederaAgentHedge")?.addEventListener("click", async () => {
+  const btn = $("btnHederaAgentHedge");
+  const statusEl = $("hederaHedgeStatus");
+  if (!btn || !statusEl) return;
+  btn.disabled = true;
+  const stopTimer = startElapsedTimer(statusEl, "AI Treasury Agent evaluating exposure & SaucerSwap V2 liquidity...");
+  try {
+    const r = await fetch("/api/hedera/agent-hedge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ executeSwap: true })
+    });
+    const data = await r.json();
+    stopTimer();
+    if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    statusEl.classList.remove("status-error");
+    const dec = data.decision || {};
+    const ex = data.execution;
+    const txHtml = ex?.hashscanTxUrl
+      ? ` · Swapped ${esc(ex.amountInHbar)} HBAR → ~${esc(ex.expectedSauceOut)} SAUCE · <a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
+      : "";
+    statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}): ${esc(dec.reasoning)}${txHtml}`;
+  } catch (err) {
+    stopTimer();
+    setStatusLine(statusEl, `Treasury agent error: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $("btnRefreshHcs").addEventListener("click", loadHcsMessages);
 

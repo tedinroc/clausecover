@@ -14,3 +14,4 @@ broadcast/**/dry-run/
 contracts/out/
 contracts/cache/
 deployments/session-policies.json
+.stitch/

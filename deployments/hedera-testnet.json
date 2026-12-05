@@ -7,7 +7,8 @@
     "contractId": "0.0.11742244",
     "deployTx": "0.0.11694773@1796458489.321515336",
     "version": "2.0-hardened-zero-backdoor",
-    "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.11742244"
+    "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.11742244",
+    "sourcifyVerified": true
   },
   "hcsTopic": {
     "topicId": "0.0.11732235",
@@ -171,5 +172,34 @@
         "hashscanUrl": "https://hashscan.io/testnet/contract/0.0.2661057"
       }
     }
+  },
+  "policy5_judging_active_depeg": {
+    "policyId": 5,
+    "ensPolicyName": "policy-5.clausecover.eth",
+    "clauseText": "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before Dec 14, 2026 18:00 UTC.",
+    "allowedDomains": [
+      "api.coingecko.com",
+      "defillama.com",
+      "status.circle.com"
+    ],
+    "clauseHash": "0x2c385f182d3bd18382925447c41f885dc2e24489f63902c1449c9f8e643e5320",
+    "payoutHbar": "0.25",
+    "premiumHbar": "0.015",
+    "underwriterAgentId": 268,
+    "expiryUnix": 1797271200,
+    "expiryUtc": "2026-12-14T18:00:00.000Z",
+    "bindTx": "0xcef70d2fe7ea466a08b67b4d40cc56eb4048a78286825e3e248b489478fcad9d",
+    "triggerAccount": {
+      "accountId": "0.0.11747307",
+      "evmAddress": "0x0000000000000000000000000000000000b33feb",
+      "txId": "0.0.11694773@1796482401.965698763",
+      "hashscanAccountUrl": "https://hashscan.io/testnet/account/0.0.11747307",
+      "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0.0.11694773@1796482401.965698763"
+    },
+    "payoutScheduleId": "0.0.11747311",
+    "hip1215ExpiryScheduleAddress": "0x0000000000000000000000000000000000B33fEC",
+    "hcsSequence": 15,
+    "hashscanScheduleUrl": "https://hashscan.io/testnet/schedule/0.0.11747311",
+    "hashscanBindUrl": "https://hashscan.io/testnet/transaction/0xcef70d2fe7ea466a08b67b4d40cc56eb4048a78286825e3e248b489478fcad9d"
   }
 }

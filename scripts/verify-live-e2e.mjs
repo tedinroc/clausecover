@@ -158,15 +158,18 @@ async function main() {
   const erc8004Abi = parseAbi(["function tokenURI(uint256 tokenId) view returns (string)"]);
   const p1Id = BigInt(hederaDep.liveProofs.policy1_2of3_payout.policyId);
   const p2Id = BigInt(hederaDep.liveProofs.policy2_hip1215_auto_expiry.policyId);
-  const [liveP1, liveP2, liveUwStats, uri267] = await Promise.all([
+  const p5Id = hederaDep.policy5_judging_active_depeg?.policyId ? BigInt(hederaDep.policy5_judging_active_depeg.policyId) : null;
+  const [liveP1, liveP2, liveP5, liveUwStats, uri267] = await Promise.all([
     hederaClient.readContract({ address: hederaDep.policyVault.evmAddress, abi: POLICY_VAULT_V2_ABI, functionName: "getPolicy", args: [p1Id] }),
     hederaClient.readContract({ address: hederaDep.policyVault.evmAddress, abi: POLICY_VAULT_V2_ABI, functionName: "getPolicy", args: [p2Id] }),
+    p5Id ? hederaClient.readContract({ address: hederaDep.policyVault.evmAddress, abi: POLICY_VAULT_V2_ABI, functionName: "getPolicy", args: [p5Id] }) : Promise.resolve(null),
     hederaClient.readContract({ address: hederaDep.policyVault.evmAddress, abi: POLICY_VAULT_V2_ABI, functionName: "getUnderwriterStats", args: [hederaDep.actors.underwriter.evmAddress] }),
     hederaClient.readContract({ address: "0x8004A818BFB912233c491871b3d84c89A494BD9e", abi: erc8004Abi, functionName: "tokenURI", args: [267n] })
   ]);
-  assert(Number(liveP1.status) === 2, `LIVE RPC PolicyVaultV2 Policy #${p1Id} verified PAID_OUT (zero-backdoor nested schedule)`);
+  assert(Number(liveP1.status) === 2, `LIVE RPC PolicyVaultV2 Policy #${p1Id} verified PAID_OUT (no admin backdoor nested schedule)`);
   assert(Number(liveP2.status) === 3 && hederaDep.liveProofs.policy2_hip1215_auto_expiry.triggeredByHssSelfCall === true, `LIVE RPC PolicyVaultV2 Policy #${p2Id} verified PURE HIP-1215 EXPIRED_REFUNDED (0 fallback)`);
-  assert(Number(liveUwStats.activeExposure) === 20_000_000, `LIVE RPC activeExposure exact: ${(Number(liveUwStats.activeExposure) / 1e8).toFixed(4)} HBAR (matches Flagship Policy #3)`);
+  assert(!liveP5 || Number(liveP5.status) === 1, `LIVE RPC PolicyVaultV2 Policy #${p5Id} verified ACTIVE through Dec 14, 2026`);
+  assert(Number(liveUwStats.activeExposure) >= 25_000_000, `LIVE RPC activeExposure live: ${(Number(liveUwStats.activeExposure) / 1e8).toFixed(4)} HBAR (includes Policy #5 active collateral)`);
   const hcsMsgs = await fetchHcsMessages(hederaDep.hcsTopic.topicId, 10);
   assert(hcsMsgs.length >= 4, `HCS topic ${hederaDep.hcsTopic.topicId} has ${hcsMsgs.length} live Mirror Node messages`);
   const usdcPool = saucer.pools.find((p) => p.pair === "USDC / DAI" && !p.error);
@@ -202,25 +205,44 @@ async function main() {
   // 8. Official Sepolia ENSv2 (Root + ENSIP-25 + 6 Distinct Agent Subnames + policy-3.clausecover.eth)
   console.log("\n8. Checking Sepolia ENSv2 UniversalResolver (root + ENSIP-25 + 3 distinct desk keys + policy-3)...");
   const ensClients = createEnsClients();
-  const [ensRoot, agentDir, pol3Ens] = await Promise.all([
+  const [ensRoot, agentDir, pol3Ens, pol5Ens] = await Promise.all([
     resolveEnsPolicyRoot("clausecover.eth", "sepolia", ensClients),
     resolveClauseCoverAgentDirectory(ensClients.sepoliaClient),
-    resolveEnsPolicyRoot("policy-3.clausecover.eth", "sepolia", ensClients)
+    resolveEnsPolicyRoot("policy-3.clausecover.eth", "sepolia", ensClients),
+    resolveEnsPolicyRoot("policy-5.clausecover.eth", "sepolia", ensClients)
   ]);
   assert(
     ensRoot.registered && ensRoot.records["policy.hook.sepolia"]?.toLowerCase() === sepoliaDep.clauseCoverHook.address.toLowerCase(),
     `ENSv2 root clausecover.eth points to Hook v2 (${ensRoot.records["policy.hook.sepolia"]})`
   );
   assert(ensRoot.records[buildEnsip25Key(267)] === "1", `ERC-7930 ENSIP-25 record ${buildEnsip25Key(267)} = "1" verified live on-chain`);
+  assert(
+    ensRoot.records["agent-endpoint[mcp]"] === "https://clausecover.pages.dev/api/mcp" &&
+      ensRoot.records["agent-endpoint[a2a]"] === "https://clausecover.pages.dev/.well-known/agent.json",
+    `ENSIP-26 MCP & A2A endpoints live on clausecover.eth`
+  );
+  assert(
+    Boolean(ensRoot.dataRecords?.["payment-preference"]) && Boolean(ensRoot.dataRecords?.["accounts[296]"]),
+    `ENSIP-28 (signed operated accounts) & ENSIP-31 (ERC-7930 payment preferences) live via ENSIP-24 data records`
+  );
+  const actuaryEntry = agentDir.find((d) => d.ensName === "actuary.clausecover.eth");
+  assert(
+    String(actuaryEntry?.records?.["agent.eac_heartbeat"] || "").startsWith("verified-eac:"),
+    `ENSv2 least-privilege EAC non-deployer self-update live on actuary.clausecover.eth`
+  );
   const deskAddrs = new Set(agentDir.slice(0, 3).map((d) => d.resolvedAddr?.toLowerCase()).filter(Boolean));
   const parsedLoads = agentDir.slice(0, 3).map((d) => Number.parseFloat(String(d.records?.["agent.risk_loading"] || "").replace(/x$/i, "")));
   assert(
     agentDir.every((a) => a.registered) && deskAddrs.size === 3 && parsedLoads.every((n) => Number.isFinite(n) && n >= 1.0 && n <= 3.0),
-    `All 6 ENSv2 subnames live with 3 distinct desk keys & finite load-bearing agent.risk_loading (${parsedLoads.join("x, ")}x)`
+    `All 6 ENSv2 subnames live with 3 distinct desk keys & finite agent.risk_loading (${parsedLoads.join("x, ")}x)`
   );
   assert(
     pol3Ens.registered && pol3Ens.records["policy.hash"]?.toLowerCase() === sepoliaDep.v4Pool.clauseHash.toLowerCase(),
     `Live policy-3.clausecover.eth resolves canonical policy.hash matching Sepolia v4 Hook v2`
+  );
+  assert(
+    pol5Ens.registered && pol5Ens.records["policy.status"] === "ACTIVE",
+    `Live policy-5.clausecover.eth resolves ACTIVE judging-week cover on Sepolia ENSv2`
   );
 
   console.log(`\n🎉 ALL ${passedCount} LIVE END-TO-END & RED-TEAM SECURITY CHECKS PASSED!`);

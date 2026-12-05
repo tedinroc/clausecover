@@ -10,7 +10,8 @@
     "flagMaskHex": "0x2080",
     "eip712Version": "2",
     "deployTx": "0x05d7fd4140cc4de693e8e85a481fb57b979f82eb427a4bb970760a0d592d37b0",
-    "etherscanUrl": "https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080"
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080",
+    "sourcifyVerified": true
   },
   "v4Pool": {
     "pairLabel": "ccUSD / ccETH (Hardened v2 Directional LVR Pool)",
@@ -35,7 +36,7 @@
     "quorumElevationTx": "0x8f2feb3fb20b293f4c1cf66b28faa4a4bc44f7e81209d588c1dc56e7e38a2bb4",
     "quorumElevationGas": "77699",
     "activeFeePips": 3000,
-    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x8f2feb3fb20b293f4c1cf66b28faa4a4bc44f7e81209d588c1dc56e7e38a2bb4",
+    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0xcb361038f98784d7b7258f69a967aff8ee850645f1b1a396130052227cec3d19",
     "liveSwaps": {
       "calm_500pips": {
         "txHash": "0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e",
@@ -95,13 +96,22 @@
       }
     },
     "swapsGuarded": 4,
-    "surgeSwapsProtected": 2
+    "surgeSwapsProtected": 2,
+    "deepLiquidityTx": "0x7a9e838c8f68264ff067a8d780c853e9aa4b82219a285863c73a7a893af40b1b",
+    "deepLiquidityRange": {
+      "tickLower": -6000,
+      "tickUpper": 6000,
+      "liquidity": "100000000000000000000000"
+    },
+    "ttlRefreshedAt": "2026-12-05T14:52:05.639Z",
+    "ttlRefreshTx": "0xcb361038f98784d7b7258f69a967aff8ee850645f1b1a396130052227cec3d19"
   },
   "router": {
     "address": "0xb9fd33b2a1059dc5dfaca23916193a007e85df50",
     "deployTx": "0x1ff9d88c3e54b6aefcb87097881389a1580292158984199fedda3d0e5f329e04",
     "version": "2.0-caller-scoped-salt-deadline-slippage",
-    "etherscanUrl": "https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50"
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50",
+    "sourcifyVerified": true
   },
   "tribunalLabs": [
     "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",

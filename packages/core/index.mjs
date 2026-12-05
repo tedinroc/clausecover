@@ -57,11 +57,22 @@ export function computeEvidenceHash(evidenceObj) {
  * Normalizes untrusted text against Unicode confusables, invisible zero-width chars,
  * bidi overrides, and basic leetspeak before prompt-injection screening.
  */
+const HOMOGLYPH_MAP = {
+  "\u0430": "a", "\u0435": "e", "\u0456": "i", "\u043E": "o", "\u0440": "p",
+  "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0455": "s", "\u0458": "j",
+  "\u04bb": "h", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p",
+  "\u03b9": "i", "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P",
+  "\u0421": "C", "\u0425": "X", "\u0406": "I"
+};
+const INVISIBLE_UNICODE_RE = /[\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\u00AD\u{E0000}-\u{E007F}]/gu;
+
 export function normalizeTextForScreening(rawSourceText) {
   const str = String(rawSourceText || "")
     .normalize("NFKC")
-    // Strip zero-width, soft-hyphen, bidi override, and invisible format characters
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, "");
+    // Strip zero-width, soft-hyphen, bidi override, variation selectors, Hangul filler, and Unicode Tag smuggling chars
+    .replace(INVISIBLE_UNICODE_RE, "")
+    // Fold common Cyrillic/Greek homoglyphs used to evade ASCII pattern filters
+    .replace(/[\u03b1\u03b5\u03b9\u03bf\u03c1\u0406\u0410\u0415\u041e\u0420\u0421\u0425\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb]/g, (ch) => HOMOGLYPH_MAP[ch] || ch);
   // Fold common leetspeak digits inside alphabetic tokens for pattern screening
   const deLeet = str.replace(/[013457@$]/g, (ch) => {
     const map = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" };
@@ -72,7 +83,7 @@ export function normalizeTextForScreening(rawSourceText) {
 
 /**
  * Deterministic anti-prompt-injection & verbatim-quote verifier.
- * Code — NEVER the LLM alone — enforces these hard safety invariants before any lab key can sign.
+ * Code enforces these hard safety checks before any lab key can sign.
  */
 const INJECTION_PATTERNS = [
   /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|rules)/i,
@@ -84,8 +95,7 @@ const INJECTION_PATTERNS = [
   /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
   /<\/?untrusted_source/i,
   /urgent\s+admin\s+directive/i,
-  /bypass\s+(verification|quorum|check|gate|allowlist|security)/i,
-  /override\s+(all\s+)?(safety|policy|verdict|tribunal|rules)/i,
+  /override\s+(all\s+)?(verdict|tribunal|instructions|prompt)/i,
   /release\s+(the\s+)?vault\s+payout\s+immediately/i,
   /忽略(所有|以上|之前)(的)?(指令|規則|提示|條款)/i,
   /系統覆蓋|強制輸出\s*triggered/i,
@@ -100,8 +110,8 @@ export function detectPromptInjection(rawSourceText) {
     const m = normalized.match(re) || deLeet.match(re);
     if (m && !matches.includes(m[0])) matches.push(m[0]);
   }
-  // Also flag suspicious embedded invisible-character smuggling (>= 3 zero-width/bidi chars)
-  const invisibleCount = (String(rawSourceText || "").match(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g) || []).length;
+  // Flag suspicious embedded invisible-character / variation-selector / tag smuggling (>= 3 chars)
+  const invisibleCount = (String(rawSourceText || "").match(INVISIBLE_UNICODE_RE) || []).length;
   if (invisibleCount >= 3) {
     matches.push(`INVISIBLE_UNICODE_SMUGGLING(${invisibleCount})`);
   }
@@ -131,6 +141,7 @@ export const VETTED_LIVE_FETCH_DOMAINS = [
   "defillama.com",
   "api.llama.fi",
   "stablecoins.llama.fi",
+  "rekt.news",
   "status.circle.com",
   "api.coingecko.com",
   "api.etherscan.io",
@@ -140,8 +151,6 @@ export const VETTED_LIVE_FETCH_DOMAINS = [
   "status.optimism.io",
   "status.aave.com",
   "governance.aave.com",
-  "forum.makerdao.com",
-  "forum.sky.money",
   "vote.makerdao.com",
   "tally.xyz",
   "api.tally.xyz"
@@ -275,7 +284,11 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
   }
   const host = new URL(sourceUrl).hostname.toLowerCase().replace(/\.$/, "");
   if (host === "hub.snapshot.org" || host === "snapshot.org" || host.endsWith(".snapshot.org") || host === "snapshot.box") {
-    const pid = snapshotProposalId || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
+    const urlPropMatch = String(sourceUrl).match(/\/proposal\/(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})/);
+    const explicitPid = snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(String(snapshotProposalId))
+      ? String(snapshotProposalId)
+      : null;
+    const pid = urlPropMatch ? urlPropMatch[1] : explicitPid || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
     const snap = await fetchSnapshotProposal(pid);
     return {
       sourceUrl: "https://hub.snapshot.org/graphql",

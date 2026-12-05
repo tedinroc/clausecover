@@ -1,6 +1,6 @@
 {
   "name": "clausecover",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": false,
   "type": "module",
   "license": "MIT",
@@ -10,18 +10,19 @@
     "type": "git",
     "url": "https://github.com/tedinroc/clausecover.git"
   },
-  "description": "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + Nested Schedules + Official ENSv2 ENSIP-25 + Directional Uniswap v4 LP Shield)",
+  "description": "ClauseCover: Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVaultV2 + HIP-1215 + Nested Schedules + Official ENSv2 ENSIP-25/26/28/31 & EAC + Directional Uniswap v4 LP Shield)",
   "scripts": {
     "start": "node packages/app/server.mjs",
     "build:contracts": "cd contracts && forge build",
     "test:contracts": "cd contracts && forge test -vv",
-    "deploy:hedera": "node scripts/deploy-hedera.mjs",
     "upgrade:hedera-v2": "node scripts/upgrade-hedera-v2.mjs",
+    "upgrade:hedera-policy5": "node scripts/upgrade-hedera-policy5.mjs",
     "swap:saucerswap": "node scripts/run-hedera-saucerswap-swap.mjs",
-    "deploy:sepolia": "node scripts/deploy-sepolia-hook.mjs",
     "upgrade:sepolia-v4": "node scripts/upgrade-sepolia-v4-v2.mjs",
+    "upgrade:sepolia-liquidity": "node scripts/upgrade-sepolia-v4-liquidity.mjs",
     "register:sepolia-ens": "node scripts/register-sepolia-ens.mjs",
-    "upgrade:sepolia-ens": "node scripts/upgrade-sepolia-ens-v2.mjs",
+    "upgrade:sepolia-ens-v2": "node scripts/upgrade-sepolia-ens-v2.mjs",
+    "upgrade:sepolia-ens-v3": "node scripts/upgrade-sepolia-ens-v3.mjs",
     "register:ens": "node scripts/register-mainnet-ens.mjs",
     "verify:e2e": "node scripts/verify-live-e2e.mjs"
   },

@@ -117,7 +117,107 @@
       "setRecordsTx": "0x50ef49818895b792239ec6d21c9e543ba198cc7397e9dc01114cd28f1ceea4c8",
       "explorerUrl": "https://explorer.ens.domains/policy-3.clausecover.eth",
       "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x50ef49818895b792239ec6d21c9e543ba198cc7397e9dc01114cd28f1ceea4c8"
+    },
+    {
+      "ensName": "policy-2.clausecover.eth",
+      "node": "0xe4f25c6cac545dc15d67d5fb4b81e9e69b3e5e97dd1345510033fd22b4111aea",
+      "policyId": 2,
+      "status": "EXPIRED_REFUNDED",
+      "registerTx": "0x3e1699abef8941ff67e8d450bd675e3fa28076d9b2b75e2cea7d813bae8003ad",
+      "setRecordsTx": "0x4a638a85c713fe5d84ddb43b9a2d4d56974e88918d83e718fcde66c1439b7fc8",
+      "explorerUrl": "https://explorer.ens.domains/policy-2.clausecover.eth",
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x4a638a85c713fe5d84ddb43b9a2d4d56974e88918d83e718fcde66c1439b7fc8"
+    },
+    {
+      "ensName": "policy-4.clausecover.eth",
+      "node": "0x62ef2575f01eece8d129e466164955eb00615798817a6680a04d0ef8f469e88d",
+      "policyId": 4,
+      "status": "PAID_OUT",
+      "registerTx": "0xb7ac5bb52027ad4a832701c9d3dbf7ad730bb883199986d12a534f3c52ffc563",
+      "setRecordsTx": "0x90ef1e0d73db6fe1349506360a50d13196f0227f67e7168e6ed0d8a3bcbe97d7",
+      "explorerUrl": "https://explorer.ens.domains/policy-4.clausecover.eth",
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x90ef1e0d73db6fe1349506360a50d13196f0227f67e7168e6ed0d8a3bcbe97d7"
+    },
+    {
+      "ensName": "policy-5.clausecover.eth",
+      "node": "0x7db0b4a2eda1ca5577af4548aa101dda8b083326505862cc6fa41c4b60a684fe",
+      "policyId": 5,
+      "status": "ACTIVE",
+      "registerTx": "0x52f72942953d8824636055a71c4ee2985fea820225bc391962258f872d9194b1",
+      "setRecordsTx": "0x67312265a2ee6d632ebc5a12e9f01dd5be35b72d5e5e41e53c6d2ae48716ccd4",
+      "explorerUrl": "https://explorer.ens.domains/policy-5.clausecover.eth",
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x67312265a2ee6d632ebc5a12e9f01dd5be35b72d5e5e41e53c6d2ae48716ccd4"
     }
   ],
-  "ensip25Standard": "ERC-7930-hex"
+  "ensip25Standard": "ERC-7930-hex",
+  "ensv2Standards": {
+    "ensip25": true,
+    "ensip26": {
+      "mcpEndpoint": "https://clausecover.pages.dev/api/mcp",
+      "a2aEndpoint": "https://clausecover.pages.dev/.well-known/agent.json",
+      "multicallTx": "0x72ef0cf72937f8317471be779e8664b5412560769e4fd39af537f0adbb170bf1",
+      "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x72ef0cf72937f8317471be779e8664b5412560769e4fd39af537f0adbb170bf1"
+    },
+    "ensip28": {
+      "domainSeparator": "0x0e8de794261382cbb6e04b05bebc36d7e32e3461ee7f992d81fb7236a1419cd6",
+      "chains": [
+        296,
+        11155111
+      ],
+      "expiresAt": 1828019605,
+      "multicallTx": "0x72ef0cf72937f8317471be779e8664b5412560769e4fd39af537f0adbb170bf1",
+      "proofs": {
+        "actuary.clausecover.eth": {
+          "account": "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+          "chains": [
+            296,
+            11155111
+          ],
+          "expiresAt": 1828019605,
+          "sig296": "0xe937fd94eb4d14d5ccf5213d2782bf4031f68b0c24f1b5be260b8e1c6c28f9e02267521a791136e2c224c7ee0b0eaed637808c7efbd735a0b8bbaca08a722a741b",
+          "sig11155111": "0x7732c4ac018cd0cf0c0fa8163b3b43ae0f53a4f0167208f312430327edc3e0912bdaafbb404eaae79386a92aa551adf56b0c75ebcfa89cd14d4a383b129ba8b71c"
+        },
+        "quant.clausecover.eth": {
+          "account": "0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23",
+          "chains": [
+            296,
+            11155111
+          ],
+          "expiresAt": 1828019605,
+          "sig296": "0x22d2c9dfa666ff4bb172269d1d21ce4a1aceb671ff69e263f89edd7cd8d7a78558890915a33f2a338d2668e47d21eb138055c164257d2cbceae034ae555c77811b",
+          "sig11155111": "0x44f5cbfd99d293b557975544ba7804ae56415bf30fe4a0933cb0e8f9429a0e647702c1d9ff8580621e4479a577841a7e763492e959dc51c302440335d57ef07b1b"
+        },
+        "contrarian.clausecover.eth": {
+          "account": "0x355afb488cea771aF7C16c2a009F0F49460f0588",
+          "chains": [
+            296,
+            11155111
+          ],
+          "expiresAt": 1828019605,
+          "sig296": "0xe458d22c91a17e5b4cf3f94a9466ffbc3c782a7ddab6d4604614c6a83467ba362a40cce0ef9a1ebb6cb4b57529fffbbdcd8cd5a710698f6e63ecf2839055af181c",
+          "sig11155111": "0xe051419a5e158e0c8bb8973170ce15336128d8b9ae3d9152150eb1160d64d57907affdff3a85fd2d8339c4f9dc12c3d2f3ee7185e3ffcb868280c100c2c90ce81c"
+        }
+      }
+    },
+    "ensip31": {
+      "paymentPreferenceHex": "0x00010000020128000001000003aa36a700",
+      "rails": [
+        "eip155:296 (Hedera Testnet native HBAR)",
+        "eip155:11155111 (Ethereum Sepolia native ETH)"
+      ],
+      "multicallTx": "0x72ef0cf72937f8317471be779e8664b5412560769e4fd39af537f0adbb170bf1"
+    },
+    "eacDelegation": {
+      "grantSetterRolesTx": "0x5a130ab7beac71cc585e8b84612970baf2890883533d1f50971502558992551b",
+      "etherscanGrantTxUrl": "https://sepolia.etherscan.io/tx/0x5a130ab7beac71cc585e8b84612970baf2890883533d1f50971502558992551b",
+      "agentSelfUpdateSigner": "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+      "agentSelfUpdateSubname": "actuary.clausecover.eth",
+      "agentSelfUpdateKey": "agent.eac_heartbeat",
+      "agentSelfUpdateValue": "verified-eac:2026-12-05T15:14:15.696Z:signer=0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+      "agentSelfUpdateTx": "0x21cfbf23d926c1cf356568822c3f67725613cb034e191d5eabf8e3734396688d",
+      "etherscanSelfUpdateTxUrl": "https://sepolia.etherscan.io/tx/0x21cfbf23d926c1cf356568822c3f67725613cb034e191d5eabf8e3734396688d",
+      "unauthorizedKeyBlocked": "agent-endpoint[mcp] (reverted as expected)"
+    }
+  },
+  "upgradedV3At": "2026-12-05T15:17:41.567Z"
 }
