@@ -468,20 +468,20 @@ export default {
       // =====================================================================
       // GET /.well-known/agent.json & /api/agents/:deskId/a2a.json (ENSIP-26 A2A!)
       // =====================================================================
-      if (pathname === "/.well-known/agent.json" && request.method === "GET") {
+      if (pathname === "/.well-known/agent.json" && (request.method === "GET" || request.method === "HEAD")) {
         return jsonRes(buildRootA2aAgentCard("https://clausecover.pages.dev"), 200, request);
       }
       const a2aMatch = pathname.match(/^\/api\/agents\/([a-z0-9-]+)\/a2a\.json$/i);
-      if (a2aMatch && request.method === "GET") {
+      if (a2aMatch && (request.method === "GET" || request.method === "HEAD")) {
         const card = buildDeskA2aAgentCard(a2aMatch[1].toLowerCase(), "https://clausecover.pages.dev");
         if (!card) return jsonRes({ ok: false, error: "Unknown agent desk" }, 404, request);
         return jsonRes(card, 200, request);
       }
 
       // =====================================================================
-      // GET / POST /api/mcp (ENSIP-26 Working MCP JSON-RPC 2.0 Server!)
+      // GET / HEAD / POST /api/mcp (ENSIP-26 Working MCP JSON-RPC 2.0 Server!)
       // =====================================================================
-      if (pathname === "/api/mcp" && request.method === "GET") {
+      if (pathname === "/api/mcp" && (request.method === "GET" || request.method === "HEAD")) {
         return jsonRes(buildMcpManifest("https://clausecover.pages.dev"), 200, request);
       }
       if (pathname === "/api/mcp" && request.method === "POST") {
@@ -581,7 +581,7 @@ export default {
       // GET /api/agents/:deskId/registration.json (Valid EIP-8004 Schema!)
       // =====================================================================
       const regMatch = pathname.match(/^\/api\/agents\/([a-z0-9-]+)\/registration\.json$/i);
-      if (regMatch && request.method === "GET") {
+      if (regMatch && (request.method === "GET" || request.method === "HEAD")) {
         const deskId = regMatch[1].toLowerCase();
         const desk = UNDERWRITER_DESKS.find((d) => d.id === deskId);
         const ercEntry = (hederaDep.erc8004?.agents || []).find((a) => a.deskId === deskId);

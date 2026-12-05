@@ -1336,3 +1336,17 @@ code { font-family: var(--mono); font-size: 0.88em; }
   white-space: nowrap;
   margin-right: 6px;
 }
+
+#ensSubnamesBox .kv-row,
+#ensStandardsBox .kv-row {
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+#ensSubnamesBox .kv-key,
+#ensStandardsBox .kv-key {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+#ensSubnamesBox .kv-key a,
+#ensStandardsBox .kv-val a {
+  white-space: nowrap;
+}

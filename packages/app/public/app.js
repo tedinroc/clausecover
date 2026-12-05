@@ -631,6 +631,7 @@ async function loadStatus() {
     renderPolicySelect();
     renderProofs(data);
     renderFlagshipBanner();
+    if (state.lastEnsData) renderEnsView(state.lastEnsData);
   } catch (err) {
     if ($("proofsList")) $("proofsList").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;
   }
@@ -1539,10 +1540,9 @@ function renderEnsView(data) {
         const load = rawLoad ? ` · ${rawLoad}x` : "";
         const ercId = s.records?.["erc8004.agentId"];
         const ercRec = ercId ? ercAgents.find((a) => String(a.agentId) === String(ercId)) : null;
+        const ercUrl = ercRec?.hashscanTxUrl || "https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e";
         const ercHtmlPart = ercId
-          ? ercRec?.hashscanTxUrl
-            ? ` · <a href="${safeHttpsUrl(ercRec.hashscanTxUrl)}" target="_blank" rel="noreferrer">ERC-8004 #${esc(ercId)} ↗</a>`
-            : ` · ERC-8004 #${esc(ercId)}`
+          ? ` · <a href="${safeHttpsUrl(ercUrl)}" target="_blank" rel="noreferrer">ERC-8004 #${esc(ercId)} ↗</a>`
           : "";
         const eacTag = s.records?.["agent.eac_heartbeat"] ? " · EAC ✓" : "";
         const addrStr = s.resolvedAddr ? ` · ${shortHex(s.resolvedAddr, 6, 4)}` : "";
