@@ -174,9 +174,9 @@ export async function createPreSignedPayoutSchedule(
     .setGas(450_000)
     .setFunctionParameters(calldataBytes);
 
-  // Clamp schedule expiration safely within Hedera HIP-423 limit (max 62 days)
+  // Clamp schedule expiration safely within Hedera HIP-423 limit (max 62 days), covering the full +10s refundAfter grace window
   const maxExp = Math.floor(Date.now() / 1000) + 60 * 86400;
-  const effectiveExp = Math.min(Number(expirySec), maxExp);
+  const effectiveExp = Math.min(Number(expirySec) + 10, maxExp);
 
   const uwKey = parseEcdsaPrivateKey(underwriterKeyHex);
   const scheduleTx = await new ScheduleCreateTransaction()

@@ -71,10 +71,12 @@ sequenceDiagram
 - **Proof #3 (`ACTIVE` Pre-Registered Flagship — Ampleforth DAO vote closing Sun Dec 6, 2026 15:58 UTC):** Policy #3 · Schedule [`0.0.11743019`](https://hashscan.io/testnet/schedule/0.0.11743019) · Trigger [`0.0.11743017`](https://hashscan.io/testnet/account/0.0.11743017) · HCS Seq `#10`
 
 ### 2. Ethereum Sepolia Official Uniswap v4 (`chainId 11155111` · [`deployments/sepolia-v4.json`](deployments/sepolia-v4.json))
-- `ClauseCoverHook v2` (`CREATE2` mask `0x2080`, directional LVR + 24h TTL + 0-SSTORE `beforeSwap`): [`0x36B21ad1393A75F19A4894830DAA0366014F2080`](https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080)
-- `ClauseCoverV4Router v2` (caller-scoped LP salt + deadline + slippage): [`0xb9fd33b2a1059dc5dfaca23916193a007e85df50`](https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50)
+- **`ClauseCoverHook v2`** (`CREATE2` mask `0x2080`, directional LVR + 24h TTL + 0-SSTORE `beforeSwap`): [`0x36B21ad1393A75F19A4894830DAA0366014F2080`](https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080)
+  - Core Hook Code: [`beforeInitialize`](contracts/src/ClauseCoverHook.sol#L250-L260) · [`beforeSwap` (0 SSTORE, 29.8k avg gas)](contracts/src/ClauseCoverHook.sol#L265-L291) · [`updatePoolRiskWithQuorum` (2-of-3 EIP-712 + 24h TTL)](contracts/src/ClauseCoverHook.sol#L294-L354)
+- **`ClauseCoverV4Router v2`** (caller-scoped LP salt + deadline + slippage): [`0xb9fd33b2a1059dc5dfaca23916193a007e85df50`](https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50)
+  - Core Router Code: [`addLiquidity`](contracts/src/ClauseCoverV4Router.sol#L79-L96) · [`removeLiquidity`](contracts/src/ClauseCoverV4Router.sol#L98-L115) · [`swap`](contracts/src/ClauseCoverV4Router.sol#L117-L134) · [`unlockCallback`](contracts/src/ClauseCoverV4Router.sol#L136-L177)
 - Official `PoolManager`: `0xE03A1074c86CFeDd5C142C4F04F1a1536e203543` · Pool ID: `0xfabbb151…f49bae`
-- **4 Live Directional `beforeSwap` Proofs (Exact Decoded `PoolManager.Swap` Receipts):**
+- **4 Live Directional `beforeSwap` Proofs (Exact Decoded `PoolManager.Swap` Receipts; sequential deltas reflect both concentrated-liquidity price impact and the 30× LP fee surge `fee = 500 → 15000`):**
   - Add Liquidity (`10,000e18`): [`0x8c80890a…`](https://sepolia.etherscan.io/tx/0x8c80890a2147020b5d6f95b736317a84fc4a665dc7495cccea504ed578ee34f5)
   - Swap #1 (`CALM · 0.05% · zeroForOne=true`): `-100 → +98.9609` · [`0x9d4dd3ed…`](https://sepolia.etherscan.io/tx/0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e)
   - 2-of-3 EIP-712 v2 Surge (`CALM → TRIGGERED`): [`0x0d84bb92…`](https://sepolia.etherscan.io/tx/0x0d84bb92da9bfe524d00cfa76df02bbcf6a00617a00225029fd2624c5c3c213d)
@@ -84,11 +86,19 @@ sequenceDiagram
 - Empirical Gas & Developer Feedback: [`FEEDBACK.md`](FEEDBACK.md)
 
 ### 3. Ethereum Sepolia Official ENSv2 + ENSIP-25 (`clausecover.eth` · [`deployments/sepolia-ens.json`](deployments/sepolia-ens.json))
-- Root registered live on Official ENSv2 `ETHRegistrar`: [`explorer.ens.domains/clausecover.eth`](https://explorer.ens.domains/clausecover.eth) (`tx 0x4e25ff5d…`)
+- Root registered live on Official ENSv2 `ETHRegistrar`: [`explorer.ens.domains/clausecover.eth`](https://explorer.ens.domains/clausecover.eth) (`tx 0x4e25ff5d…`; *switch wallet to Sepolia on explorer or inspect zero-wallet live in Tab 04*)
 - Dedicated ENSv2 `UserRegistry` (`0x8F0D9915e03777d290Be3651F29662A59B9911a8`) + `PermissionedResolver` (`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`) resolved via Multicall3 `UniversalResolver` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`)
-- **ENSIP-25 + Distinct Desk Keys (`tx 0x16d08a11…`):** `agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][267/268/269] = "1"` + 3 distinct EVM addresses for `actuary.clausecover.eth`, `quant.clausecover.eth`, `contrarian.clausecover.eth` (plus 3 tribunal verifier subnames)
-- **Live Policy Subname Minting:** [`policy-3.clausecover.eth`](https://explorer.ens.domains/policy-3.clausecover.eth) (`tx 0x5692f79a…`) live on-chain with exact canonical `policy.hash` matching `ClauseCoverHook v2`; new sandbox binds mint `policy-<id>.clausecover.eth` dynamically!
-- Mainnet atomic registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+- **Bidirectional ERC-7930 ENSIP-25 ↔ ERC-8004 Loop (`tx 0xc0fe191e…`):**
+  - On-chain Sepolia ENSv2 stores spec-exact ERC-7930 hex `agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][267/268/269] = "1"`, numeric load-bearing `agent.risk_loading` (`1.45` / `1.18` / `1.08`), and 3 distinct EVM addresses for `actuary/quant/contrarian.clausecover.eth`.
+  - On-chain Hedera ERC-8004 `tokenURI(267/268/269)` points directly to `/api/agents/{actuary,quant,contrarian}/registration.json`, which declares `{ name: "ENS", endpoint: "<desk>.clausecover.eth", version: "v1" }` — closing the full ENSIP-25 bidirectional verification loop!
+- **Live Policy Subname Minting & Tab 02 Hydration:** [`policy-3.clausecover.eth`](https://explorer.ens.domains/policy-3.clausecover.eth) (`register 0x5692f79a…`, `v2 sync 0x50ef4981…`) live on-chain with exact canonical `policy.hash` matching `ClauseCoverHook v2`; binding sandbox policies mints `policy-<id>.clausecover.eth` dynamically and Tab 02 resolves `policy-<id>.clausecover.eth` live to hydrate clauses & allowlists.
+- Mainnet atomic registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs) (*ENSv2 is currently live only on Sepolia; Mainnet script registers ENSv1 fallback*).
+
+---
+
+## Business Model, Hedera Economics & Settlement Rails
+- **Unit Economics (`PROTOCOL_FEE_BPS = 50` / `0.50%` Origination Fee):** Each full Hedera policy lifecycle (nested `KeyList` `AccountCreate`, `bindPolicy` + `0x16b` HIP-1215 auto-expiry schedule, HCS attestations, and `ScheduleSign` payout) settles for fixed-USD Hedera fees (~`< $0.003` / `~0.04 HBAR` total), delivering `>99%` gross margin on institutional `$10k+` DeFi protection policies — economically impossible on L1 Ethereum gas while scaling linearly with agentic RFQ / policy / SaucerSwap re-hedge TPS on Hedera.
+- **Execution Architecture:** Local Node mode (`npm start` → `packages/app/server.mjs`) executes full Path A native Hedera `AccountCreate` nested `KeyList` + `ScheduleCreate` + HCS logging; our 24/7 zero-wallet Cloudflare Pages edge demo (`https://clausecover.pages.dev`) settles sandbox policies (`#5+`) via Path B `PolicyVaultV2.executePayoutWithUnderwriterSig` (EIP-712 `UnderwriterPayoutPreAuth`, verified `DIGEST_MATCH=true` on Hedera `chainId 296`).
 
 ### Live UI Walkthrough Screenshots (Google Stitch — 4 Languages · Mobile-First)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
@@ -113,7 +123,7 @@ npm run test:contracts
 # 3. Copy .env.example -> .env and start the local full-stack desk (http://localhost:4030)
 npm start
 
-# 4. Run the full live end-to-end & red-team security verification suite
+# 4. Run the full live end-to-end & red-team security verification suite (requires OPENCODE_GO_API_KEY in .env)
 npm run verify:e2e
 ```
 

@@ -71,6 +71,11 @@ const MAX_ONCHAIN_WRITES_PER_HOUR = 18;
 
 function allowLlmForIp(ip) {
   const now = Date.now();
+  if (ipLlmTimestamps.size > 512) {
+    for (const [k, v] of ipLlmTimestamps.entries()) {
+      if (!v.length || now - v[v.length - 1] > 60_000) ipLlmTimestamps.delete(k);
+    }
+  }
   const arr = (ipLlmTimestamps.get(ip) || []).filter((t) => now - t < 60_000);
   if (arr.length >= MAX_LLM_PER_MIN_PER_IP) return false;
   arr.push(now);
@@ -88,12 +93,19 @@ function allowOnchainWrite() {
   return true;
 }
 
+const DOMAIN_TOKEN_SCHEMA = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(128)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, "Invalid public hostname");
+
 // Strict Zod schemas for every POST endpoint
 const RfqSchema = z.object({
   clauseText: z.string().trim().min(15, "Clause must be at least 15 characters").max(4000),
   payoutHbar: z.coerce.number().finite().min(0.1).max(0.5).default(0.25),
   durationSec: z.coerce.number().int().min(60).max(604_800).default(86_400),
-  allowedDomains: z.array(z.string().trim().max(128)).max(12).optional().default([]),
+  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
   snapshotProposalId: z.string().trim().max(128).nullable().optional()
 });
 
@@ -103,7 +115,7 @@ const BindSchema = z.object({
   premiumHbar: z.coerce.number().finite().positive().max(0.45),
   premiumRateBps: z.coerce.number().finite().min(100).max(8800).optional(),
   durationSec: z.coerce.number().int().min(60).max(604_800).default(3600),
-  allowedDomains: z.array(z.string().trim().max(128)).max(12).optional().default([]),
+  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).max(12).optional().default([]),
   winningDeskId: z.string().trim().max(64).optional().default("actuary"),
   winningDeskName: z.string().trim().max(128).optional().default("AI Underwriter"),
   mintEnsSubname: z.boolean().optional().default(true)
@@ -112,7 +124,7 @@ const BindSchema = z.object({
 const TribunalSchema = z.object({
   policyId: z.coerce.number().int().min(1).max(10_000).default(3),
   clauseText: z.string().trim().min(10).max(4000),
-  allowedDomains: z.array(z.string().trim().max(128)).min(1).max(12),
+  allowedDomains: z.array(DOMAIN_TOKEN_SCHEMA).min(1).max(12),
   sourceUrl: z.string().trim().url().max(512),
   rawSourceText: z.string().max(16_000).optional().default(""),
   fetchMode: z.enum(["sandbox", "live"]).optional().default("sandbox"),
@@ -140,10 +152,12 @@ function tinybarsToWeibars(tb) {
   return BigInt(tb) * 10_000_000_000n;
 }
 
+const PAGES_PREVIEW_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.clausecover\.pages\.dev$/;
+
 function corsHeaders(request) {
   const origin = request?.headers?.get("Origin") || "";
   const allow =
-    ALLOWED_ORIGINS.has(origin) || origin.endsWith(".clausecover.pages.dev")
+    ALLOWED_ORIGINS.has(origin) || PAGES_PREVIEW_ORIGIN_RE.test(origin)
       ? origin
       : "https://clausecover.pages.dev";
   return {
@@ -226,9 +240,10 @@ async function loadOnchainSessionPolicies(hederaClient, vaultEvm) {
         functionName: "nextPolicyId"
       })
     );
-    const maxId = Math.min(nextId - 1, 15);
+    const latestId = nextId - 1;
+    const startId = Math.max(5, latestId - 11);
     const items = [];
-    for (let id = 5; id <= maxId; id++) {
+    for (let id = startId; id <= latestId; id++) {
       try {
         const p = await hederaClient.readContract({
           address: vaultEvm,
@@ -396,6 +411,7 @@ export default {
             active: true,
             services: [
               { name: "ClauseCover-RFQ", endpoint: "https://clausecover.pages.dev/api/rfq", version: "2.0.0" },
+              { name: "ENS", endpoint: desk.ensName, version: "v1" },
               { name: "ENSv2", endpoint: `https://explorer.ens.domains/${desk.ensName}`, version: "v2" }
             ],
             registrations: [
@@ -610,11 +626,11 @@ export default {
       // POST /api/policies/bind (Zero Rounding Revert + PolicyBound Log + Live ENSv2 Subname!)
       // =====================================================================
       if (pathname === "/api/policies/bind" && request.method === "POST") {
+        const parsed = await parseJsonBody(request, BindSchema);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         if (!allowOnchainWrite()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached — please retry shortly." }, 429, request);
         }
-        const parsed = await parseJsonBody(request, BindSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         const {
           clauseText,
           payoutHbar,
@@ -813,8 +829,8 @@ export default {
         let onchainSettlement = null;
         let v4ShieldAutoSurge = null;
 
-        // 1. On-chain Hedera PolicyVault settlement ONLY for sandbox policies #4+ whose on-chain clauseHash matches!
-        if (executeOnChain && evaluation.quorumMet && policyId >= 4 && env.DEPLOYER_PRIVATE_KEY) {
+        // 1. On-chain Hedera PolicyVaultV2 settlement ONLY for sandbox policies #5+ whose on-chain clauseHash matches!
+        if (executeOnChain && evaluation.quorumMet && policyId >= 5 && env.DEPLOYER_PRIVATE_KEY) {
           if (!allowOnchainWrite()) {
             onchainSettlement = { error: "Hourly testnet write budget reached" };
           } else {
@@ -936,7 +952,7 @@ export default {
         } else if (executeOnChain && evaluation.quorumMet && policyId === 3) {
           onchainSettlement = {
             protectedFlagship: true,
-            note: "Flagship Policy #3 is pre-registered for the real Sun Dec 6 UTC Snapshot close — bind a sandbox policy (#4+) on Tab 1 to test live payout settlement."
+            note: "Flagship Policy #3 is pre-registered for the real Sun Dec 6 UTC Snapshot close — bind a sandbox policy (#5+) on Tab 1 to test live payout settlement."
           };
         }
 
@@ -947,10 +963,12 @@ export default {
             const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
             const keys = signingLabs.map((sl) => labKeys[sl.index]).filter(Boolean);
             if (keys.length === 2) {
+              const latestHcs = await fetchHcsTopicMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
+              const realHcsSeq = latestHcs[0]?.sequenceNumber || 14;
               v4ShieldAutoSurge = await signAndRelayV4Quorum({
                 targetState: 2, // TRIGGERED (1.50% toxic / 0.05% counter-flow)
                 evidenceHash: signingLabs[0].evidenceHash,
-                hcsSequence: 9,
+                hcsSequence: realHcsSeq,
                 signerKeys: keys,
                 deployerKey: env.DEPLOYER_PRIVATE_KEY
               });
@@ -978,24 +996,26 @@ export default {
       // POST /api/v4/surge (Hardened EIP-712 v2 + No-Op Rejection + Receipt Check)
       // =====================================================================
       if (pathname === "/api/v4/surge" && request.method === "POST") {
+        const parsed = await parseJsonBody(request, V4SurgeSchema);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         if (!allowOnchainWrite()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached — please retry shortly." }, 429, request);
         }
-        const parsed = await parseJsonBody(request, V4SurgeSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         const { targetState } = parsed.data;
 
         if (!env.DEPLOYER_PRIVATE_KEY || !env.LAB_A_PRIVATE_KEY || !env.LAB_C_PRIVATE_KEY) {
           return jsonRes({ ok: false, error: "Missing Sepolia / Lab signing keys in Pages secrets" }, 500, request);
         }
 
+        const latestHcs = await fetchHcsTopicMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
+        const realHcsSeq = latestHcs[0]?.sequenceNumber || 14;
         const evidenceHash = keccak256(
           encodePacked(["string", "uint8", "uint256"], ["clausecover-v4-sandbox-regime-", targetState, BigInt(Date.now())])
         );
         const res = await signAndRelayV4Quorum({
           targetState,
           evidenceHash,
-          hcsSequence: 9,
+          hcsSequence: realHcsSeq,
           signerKeys: [env.LAB_A_PRIVATE_KEY, env.LAB_C_PRIVATE_KEY],
           deployerKey: env.DEPLOYER_PRIVATE_KEY
         });
@@ -1009,11 +1029,11 @@ export default {
       // POST /api/v4/swap (Directional Toxic vs Peg-Restoring Counter-Flow + Decoded amountOut!)
       // =====================================================================
       if (pathname === "/api/v4/swap" && request.method === "POST") {
+        const parsed = await parseJsonBody(request, V4SwapSchema);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         if (!allowOnchainWrite()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached — please retry shortly." }, 429, request);
         }
-        const parsed = await parseJsonBody(request, V4SwapSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
         const { direction, amountInTokens } = parsed.data;
 
         if (!env.DEPLOYER_PRIVATE_KEY) {

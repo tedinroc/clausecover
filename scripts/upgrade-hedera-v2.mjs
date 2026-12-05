@@ -317,7 +317,7 @@ async function main() {
       type: "CLAIM_ATTESTATION",
       policyId: p1Id,
       vault: vaultContractId,
-      lab: "opencode-go/kimi-k2.5",
+      lab: "Anthropic/claude-haiku-5-5",
       verdict: "TRIGGERED",
       quote: "USDC traded at $0.964 for 42 minutes",
       evidenceHash: evHash1
@@ -326,7 +326,7 @@ async function main() {
       type: "CLAIM_ATTESTATION",
       policyId: p1Id,
       vault: vaultContractId,
-      lab: "opencode-go/glm-5",
+      lab: "OpenAI/gpt-5.6-luna",
       verdict: "TRIGGERED",
       quote: "USDC traded at $0.964 for 42 minutes",
       evidenceHash: evHash1

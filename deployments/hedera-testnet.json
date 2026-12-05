@@ -124,9 +124,10 @@
         "model": "Anthropic claude-haiku-5-5",
         "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
         "agentId": 267,
-        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=actuary.clausecover.eth&network=sepolia",
+        "agentURI": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
         "txHash": "0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96",
-        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96"
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96",
+        "uriUpdateTx": "0x573ef1a447b3aa7c26e2838f602a8b0bbe8afa997048ec7a07ed4ce5b341140a"
       },
       {
         "deskId": "quant",
@@ -135,9 +136,10 @@
         "model": "OpenAI gpt-5.6-luna",
         "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
         "agentId": 268,
-        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=quant.clausecover.eth&network=sepolia",
+        "agentURI": "https://clausecover.pages.dev/api/agents/quant/registration.json",
         "txHash": "0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9",
-        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9"
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9",
+        "uriUpdateTx": "0x95d39794bcb8caefc0b6590b0db9290098bb1d38ede011ccd70b7cf65ab156c7"
       },
       {
         "deskId": "contrarian",
@@ -146,9 +148,10 @@
         "model": "DeepSeek deepseek-v4.1-flash",
         "ownerAddress": "0x4bbf296E368e402db552db31e34d3C71C0FF6485",
         "agentId": 269,
-        "agentURI": "https://clausecover.pages.dev/api/ens/resolve?name=contrarian.clausecover.eth&network=sepolia",
+        "agentURI": "https://clausecover.pages.dev/api/agents/contrarian/registration.json",
         "txHash": "0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3",
-        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3"
+        "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3",
+        "uriUpdateTx": "0x627a5239e8b790299215a30a3d6eacbd26fd32499588f17e8a430f526251a9d4"
       }
     ]
   },

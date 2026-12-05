@@ -1,6 +1,6 @@
 {
   "ensName": "clausecover.eth",
-  "generatedAt": "2026-12-05T09:22:30.172Z",
+  "generatedAt": "2026-12-05T09:54:06.062Z",
   "appUrl": "https://clausecover.pages.dev",
   "records": {
     "url": "https://clausecover.pages.dev",
@@ -16,8 +16,8 @@
     "tribunal.labs": "[\"0x9838bB4A0470C8697F788A75E8af5c3C1b30330B\",\"0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23\",\"0x355afb488cea771aF7C16c2a009F0F49460f0588\"]",
     "agent-context": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
     "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/rfq",
-    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][267]": "1",
-    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][268]": "1",
-    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][269]": "1"
+    "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][267]": "1",
+    "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][268]": "1",
+    "agent-registration[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e][269]": "1"
   }
 }

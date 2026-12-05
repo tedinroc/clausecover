@@ -45,15 +45,15 @@ export const UNDERWRITER_DESKS = [
 ];
 
 const UnderwriterResponseSchema = z.object({
-  decision: z.enum(["QUOTE", "DECLINE"]).catch("DECLINE"),
-  verifiability_score: z.coerce.number().finite().min(0).max(100).catch(50),
-  estimated_trigger_probability: z.coerce.number().finite().min(0.01).max(0.99).catch(0.15),
+  decision: z.enum(["QUOTE", "DECLINE"]),
+  verifiability_score: z.coerce.number().finite().min(0).max(100),
+  estimated_trigger_probability: z.coerce.number().finite().min(0.01).max(0.99),
   ambiguity_flags: z
     .array(z.coerce.string().transform((s) => s.slice(0, 80)))
     .max(4)
     .catch([]),
   rationale: z.coerce.string().transform((s) => s.slice(0, 500)).catch(""),
-  suggested_edge_bps: z.coerce.number().finite().min(50).max(1500).catch(150)
+  suggested_edge_bps: z.coerce.number().finite().min(50).max(1500)
 });
 
 function buildUnderwriterSystemPrompt(desk, nonceTag) {
@@ -115,14 +115,15 @@ export async function runUnderwriterRfq({
   const results = await Promise.all(
     UNDERWRITER_DESKS.map(async (baseDesk) => {
       // Apply live on-chain ENSv2 desk parameters when resolved via UniversalResolver
+      // Handles both clean numeric ("1.45") and suffixed ("1.45x") ENSv2 text records!
       const ensEntry = ensOverrides?.[baseDesk.ensName] || null;
-      const ensRiskLoad = Number(ensEntry?.records?.["agent.risk_loading"]);
+      const rawRiskLoad = ensEntry?.records?.["agent.risk_loading"];
+      const ensRiskLoad = rawRiskLoad != null ? Number.parseFloat(String(rawRiskLoad).trim().replace(/x$/i, "")) : NaN;
+      const ensRiskLoadingApplied = Number.isFinite(ensRiskLoad) && ensRiskLoad >= 1.0 && ensRiskLoad <= 3.0;
       const desk = {
         ...baseDesk,
-        riskLoadingMultiplier:
-          Number.isFinite(ensRiskLoad) && ensRiskLoad >= 1.0 && ensRiskLoad <= 3.0
-            ? ensRiskLoad
-            : baseDesk.riskLoadingMultiplier,
+        riskLoadingMultiplier: ensRiskLoadingApplied ? ensRiskLoad : baseDesk.riskLoadingMultiplier,
+        ensRiskLoadingApplied,
         ensResolvedAddress: ensEntry?.resolvedAddr || null,
         ensResolverAddress: ensEntry?.resolver || null,
         ensVerifiedOnChain: Boolean(ensEntry?.registered)

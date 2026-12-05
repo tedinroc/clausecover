@@ -26,11 +26,13 @@ export const SEPOLIA_ENSV2_CONTRACTS = {
   permissionedResolver: "0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD"
 };
 
-// Canonical ERC-7930 / CAIP-10 Hedera Testnet ERC-8004 Registry Identifier for ENSIP-25
+// Canonical CAIP-10 Hedera Testnet ERC-8004 Registry Identifier (for EIP-8004 registration.json)
 export const HEDERA_ERC8004_REGISTRY_REF = "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e";
+// Canonical ERC-7930 Interoperable Address hex (version=0x0001, eip155=0x0000, chainRefLen=0x02, 296=0x0128, addrLen=0x14, registry)
+export const HEDERA_ERC8004_ERC7930_HEX = "0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e";
 
 export function buildEnsip25Key(agentId) {
-  return `agent-registration[${HEDERA_ERC8004_REGISTRY_REF}][${agentId}]`;
+  return `agent-registration[${HEDERA_ERC8004_ERC7930_HEX}][${agentId}]`;
 }
 
 const ENS_REGISTRY_ABI = parseAbi([

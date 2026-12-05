@@ -23,6 +23,8 @@ We audited our v1 hook, eliminated per-swap `SSTORE` counters in `beforeSwap`, a
 | **Live Swap #3 — `TRIGGERED` Peg-Restore (`0.05%`, `zeroForOne=false`)** | `260,676 gas` | `-100 ccETH → +102.907407 ccUSD`, `PoolManager` `fee = 500` (**Asymmetric LVR Shield**, `0xf949954a…`) |
 | **Live Swap #4 — `ELEVATED` Toxic Dump (`0.30%`, `zeroForOne=true`)** | `163,151 gas` | `-100 ccUSD → +96.865233 ccETH`, `PoolManager` `fee = 3000` (`0x947e3fbd…`) |
 
+> *Precision Note on Output Deltas:* Sequential output changes from Swap #1 (`+98.9609`) to Swap #2 (`+95.6275`) reflect **both** cumulative concentrated-liquidity bonding-curve price impact (~2%) **and** the **30× dynamic LP fee surge** (`PoolManager.Swap.fee = 500 → 15000`); Swap #3 (`+102.9074` at `fee = 500`) demonstrates that stabilizing arbitrageurs earn the displaced spread without paying the LVR penalty.
+
 ---
 
 ## 2. What Worked Great in Uniswap v4

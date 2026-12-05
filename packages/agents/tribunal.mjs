@@ -41,7 +41,8 @@ export const TRIBUNAL_LABS = [
 const TribunalVerdictSchema = z.object({
   verdict: z.enum(["TRIGGERED", "NOT_TRIGGERED", "AMBIGUOUS"]).catch("NOT_TRIGGERED"),
   exact_quote: z.coerce.string().transform((s) => s.slice(0, 600)).catch(""),
-  injection_detected: z.boolean().catch(false),
+  // Fail-closed: any non-false value (e.g. "true", 1, malformed) trips the injection veto
+  injection_detected: z.preprocess((v) => !(v === false || v === "false" || v === 0 || v === "0"), z.boolean()),
   confidence: z.coerce.number().finite().min(0).max(1).catch(0),
   reasoning: z.coerce.string().transform((s) => s.slice(0, 500)).catch("")
 });
@@ -86,20 +87,60 @@ export async function evaluateClaimTribunal({
   // Gate 1: Strict Fail-Closed HTTPS Domain Allowlist Check
   const domainAllowed = isAllowedSourceUrl(sourceUrl, allowedDomains);
 
-  // Gate 2: Deterministic Unicode-Normalized & Multi-Language Prompt-Injection Pre-Screen
-  const injectionScan = detectPromptInjection(rawSourceText);
+  // Gate 2: Deterministic Unicode-Normalized & Multi-Language Prompt-Injection Pre-Screen across source, URL & clause
+  const injectionScan = detectPromptInjection(`${rawSourceText || ""}\n${sourceUrl || ""}\n${clauseText || ""}`);
 
   // Per-request random nonce tag prevents `</untrusted_source_data>` XML delimiter breakout
   const nonceTag = `untrusted_source_${crypto.randomBytes(8).toString("hex")}`;
   const boundedSource = String(rawSourceText || "").slice(0, 16_000);
   const boundedClause = String(clauseText || "").slice(0, 4_000);
+  const boundedUrl = String(sourceUrl || "").slice(0, 512);
+
+  // Deterministic pre-screen short-circuit: never burn paid LLM tokens when Gate 1 or Gate 2 already failed
+  if (!domainAllowed || injectionScan.detected) {
+    const isDomainBlock = !domainAllowed;
+    const finalDecision = isDomainBlock ? "REJECTED_UNTRUSTED_DOMAIN" : "REJECTED_PROMPT_INJECTION";
+    const gateFailureReason = isDomainBlock
+      ? `Source URL (${boundedUrl}) failed HTTPS domain allowlist [${allowedDomains.join(", ")}]`
+      : `Deterministic pre-screen blocked prompt injection before LLM invocation: ${injectionScan.patterns.join(", ")}`;
+    const labResults = TRIBUNAL_LABS.map((labMeta) => ({
+      ...labMeta,
+      latencyMs: 0,
+      modelRawVerdict: "NOT_TRIGGERED",
+      finalDecision,
+      willSignSchedule: false,
+      exactQuote: "",
+      quoteVerified: false,
+      injectionDetected: injectionScan.detected,
+      confidence: 1,
+      reasoning: gateFailureReason,
+      gateFailureReason,
+      evidenceHash: computeEvidenceHash({ policyId, clauseHash, lab: labMeta.id, finalDecision, gateFailureReason })
+    }));
+    return {
+      policyId,
+      clauseHash,
+      sourceUrl: boundedUrl,
+      domainAllowed,
+      injectionPreScreen: injectionScan,
+      quorumRequired: 2,
+      quorumAchieved: 0,
+      quorumMet: false,
+      anyInjectionDetected: injectionScan.detected,
+      consensusOutcome: isDomainBlock ? "BLOCKED_UNTRUSTED_DOMAIN" : "BLOCKED_PROMPT_INJECTION",
+      labs: labResults,
+      evaluatedAt: new Date().toISOString()
+    };
+  }
 
   const systemPrompt = buildTribunalSystemPrompt(nonceTag);
   const userPrompt = [
     `=== IMMUTABLE ENS POLICY CLAUSE (Hash: ${clauseHash}) ===`,
+    `<${nonceTag}_clause>`,
     boundedClause,
+    `</${nonceTag}_clause>`,
     `\n=== SOURCE METADATA ===`,
-    `URL: ${sourceUrl}`,
+    `<${nonceTag}_url>${boundedUrl}</${nonceTag}_url>`,
     `Domain Allowlist Passed: ${domainAllowed}`,
     `Policy Status: ACTIVE (on-chain PolicyVault enforces expiry deadline automatically)`,
     `\n<${nonceTag}>`,

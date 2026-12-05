@@ -121,28 +121,94 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   return normSource.includes(normQuote);
 }
 
+const RFC1123_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+export const VETTED_LIVE_FETCH_DOMAINS = [
+  "hub.snapshot.org",
+  "snapshot.box",
+  "snapshot.org",
+  "defillama.com",
+  "api.llama.fi",
+  "stablecoins.llama.fi",
+  "status.circle.com",
+  "api.coingecko.com",
+  "api.etherscan.io",
+  "testnet.mirrornode.hedera.com",
+  "mainnet-public.mirrornode.hedera.com",
+  "status.arbitrum.io",
+  "status.optimism.io",
+  "status.aave.com",
+  "governance.aave.com",
+  "forum.makerdao.com",
+  "forum.sky.money",
+  "vote.makerdao.com",
+  "tally.xyz",
+  "api.tally.xyz"
+];
+
+export function isValidPublicDomain(domain) {
+  const clean = String(domain || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!clean || clean.length > 253) return false;
+  if (IPV4_LITERAL_RE.test(clean) || clean.includes(":")) return false;
+  if (clean === "localhost" || clean.endsWith(".local") || clean.endsWith(".internal") || clean.endsWith(".localhost")) {
+    return false;
+  }
+  return RFC1123_DOMAIN_RE.test(clean);
+}
+
 /**
  * Strict fail-closed HTTPS domain allowlist check.
  * - Rejects empty allowlists (fail-closed)
- * - Enforces `https:` protocol only
- * - Rejects embedded userinfo (`user:pass@host`)
- * - Strips trailing DNS root dots and rejects empty entries
+ * - Enforces `https:` protocol and default port 443 only
+ * - Rejects IP literals, `.local`/`.internal` hosts, and embedded userinfo (`user:pass@host`)
+ * - Strips trailing DNS root dots and validates strict RFC-1123 public domains
  */
 export function isAllowedSourceUrl(url, allowedDomains = []) {
   const cleanList = (Array.isArray(allowedDomains) ? allowedDomains : [])
     .map((d) => String(d || "").trim().toLowerCase().replace(/\.$/, ""))
-    .filter((d) => d.length > 0 && d.includes("."));
+    .filter((d) => isValidPublicDomain(d));
   if (cleanList.length === 0) return false;
   try {
     const parsed = new URL(String(url || "").trim());
     if (parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== "443") return false;
     const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
-    if (!host) return false;
+    if (!isValidPublicDomain(host)) return false;
     return cleanList.some((clean) => host === clean || host.endsWith("." + clean));
   } catch {
     return false;
   }
+}
+
+async function readBoundedText(response, maxBytes = 65_536) {
+  if (!response.body || typeof response.body.getReader !== "function") {
+    return (await response.text()).slice(0, 12_000);
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+      total += Math.min(value.byteLength, remaining);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {}
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(out).slice(0, 12_000);
 }
 
 /**
@@ -159,8 +225,10 @@ export async function fetchSnapshotProposal(proposalId) {
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/2.0" },
     body: JSON.stringify({ query, variables: { id: proposalId } }),
+    redirect: "manual",
     signal: AbortSignal.timeout(10_000)
   });
+  if (r.status >= 300 && r.status < 400) throw new Error(`Snapshot redirect blocked (HTTP ${r.status})`);
   if (!r.ok) throw new Error(`Snapshot HTTP ${r.status}`);
   const j = await r.json();
   const p = j?.data?.proposal;
@@ -195,14 +263,18 @@ export async function fetchSnapshotProposal(proposalId) {
 
 /**
  * Server-side live primary-source fetcher for Tribunal "Live Fetch" mode.
- * Ensures the Claims Tribunal fetches real TLS-authenticated primary data instead of trusting client text.
+ * SSRF-hardened: requires intersection with VETTED_LIVE_FETCH_DOMAINS, forbids HTTP redirects
+ * (redirect: "error") to eliminate HTTPS->HTTP IMDS downgrades, and stream-caps reads at 64 KB.
  */
 export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapshotProposalId = null }) {
   if (!isAllowedSourceUrl(sourceUrl, allowedDomains)) {
     throw new Error(`Source URL ${sourceUrl} is not in the policy HTTPS domain allowlist`);
   }
-  const host = new URL(sourceUrl).hostname.toLowerCase();
-  if (host === "hub.snapshot.org" || host.endsWith(".snapshot.org") || host === "snapshot.box") {
+  if (!isAllowedSourceUrl(sourceUrl, VETTED_LIVE_FETCH_DOMAINS)) {
+    throw new Error(`Live server fetch restricted to vetted public HTTPS oracle domains (blocked SSRF host)`);
+  }
+  const host = new URL(sourceUrl).hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "hub.snapshot.org" || host === "snapshot.org" || host.endsWith(".snapshot.org") || host === "snapshot.box") {
     const pid = snapshotProposalId || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
     const snap = await fetchSnapshotProposal(pid);
     return {
@@ -216,10 +288,14 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
   const r = await fetch(sourceUrl, {
     method: "GET",
     headers: { "User-Agent": "clausecover-tribunal/2.0", Accept: "application/json, text/plain, */*" },
+    redirect: "manual",
     signal: AbortSignal.timeout(8_000)
   });
+  if (r.status >= 300 && r.status < 400) {
+    throw new Error(`Redirects are forbidden during primary-source fetch (HTTP ${r.status})`);
+  }
   if (!r.ok) throw new Error(`Primary source fetch failed: HTTP ${r.status}`);
-  const text = (await r.text()).slice(0, 12_000);
+  const text = await readBoundedText(r, 65_536);
   return {
     sourceUrl,
     rawSourceText: text,

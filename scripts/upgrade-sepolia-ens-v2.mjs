@@ -60,6 +60,7 @@ async function main() {
       name: "actuary.clausecover.eth",
       addr: hederaDep.actors.labA.evmAddress,
       agentId: 267,
+      riskLoading: "1.45",
       hederaAccount: hederaDep.actors.labA.accountId,
       regUrl: "https://clausecover.pages.dev/api/agents/actuary/registration.json"
     },
@@ -67,6 +68,7 @@ async function main() {
       name: "quant.clausecover.eth",
       addr: hederaDep.actors.labB.evmAddress,
       agentId: 268,
+      riskLoading: "1.18",
       hederaAccount: hederaDep.actors.labB.accountId,
       regUrl: "https://clausecover.pages.dev/api/agents/quant/registration.json"
     },
@@ -74,6 +76,7 @@ async function main() {
       name: "contrarian.clausecover.eth",
       addr: hederaDep.actors.labC.evmAddress,
       agentId: 269,
+      riskLoading: "1.08",
       hederaAccount: hederaDep.actors.labC.accountId,
       regUrl: "https://clausecover.pages.dev/api/agents/contrarian/registration.json"
     }
@@ -83,6 +86,7 @@ async function main() {
     const subDns = dnsEncode(d.name);
     calls.push(encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setAddress", args: [subDns, 60n, d.addr] }));
     calls.push(encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setText", args: [subDns, "hedera.account", d.hederaAccount] }));
+    calls.push(encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setText", args: [subDns, "agent.risk_loading", d.riskLoading] }));
     calls.push(encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setText", args: [subDns, "url", d.regUrl] }));
     calls.push(encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setText", args: [subDns, buildEnsip25Key(d.agentId), "1"] }));
   }
@@ -120,16 +124,24 @@ async function main() {
   console.log("    Verified 3 Distinct Desk Addrs:", dirVerified.slice(0, 3).map((x) => `${x.ensName}=${x.resolvedAddr}`).join(" | "));
   console.log("    Verified policy-3.clausecover.eth:", pol3Verified.registered, "hash=", pol3Verified.records["policy.hash"]);
 
-  // Update manifests
+  // Update manifests cleanly (no stale resolvedAddress or clobbered registerTx!)
+  const prevPol3RegTx = ensDep.policySubnames?.[0]?.registerTx || "0x5692f79ae962e078772dd46418b10b6a52a8116bb5df0cd7e0bfdf7ef7a5c537";
+  if (!pol3Ens.registerTx && prevPol3RegTx) pol3Ens.registerTx = prevPol3RegTx;
   ensDep.upgradedAt = new Date().toISOString();
   ensDep.ensip25MulticallTx = mcTx;
+  ensDep.ensip25Standard = "ERC-7930-hex";
   ensDep.policySubnames = [pol3Ens];
+  if (ensDep.universalResolverVerified) {
+    ensDep.universalResolverVerified.actuaryAddr = deskUpdates[0].addr;
+  }
   for (const s of ensDep.subnames || []) {
     const match = deskUpdates.find((d) => d.name === s.name);
     if (match) {
       s.addr = match.addr;
+      s.resolvedAddress = match.addr;
       s.hederaAccount = match.hederaAccount;
       s.ensip25Key = buildEnsip25Key(match.agentId);
+      if (s.records) s.records["agent.risk_loading"] = match.riskLoading;
     }
   }
   fs.writeFileSync(path.join(ROOT, "deployments/sepolia-ens.json"), JSON.stringify(ensDep, null, 2));
