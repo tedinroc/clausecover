@@ -5,7 +5,7 @@
 **A Two-Sided Plain-English Parametric DeFi Protection Market.**
 
 🌐 **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.pages.dev  
-🎨 **Interface Design System:** Crafted with **Google Stitch** ([`DESIGN.md`](DESIGN.md), Swiss Actuarial Paper & Ink — `Geist` + `JetBrains Mono`, warm archival paper `#FBF9F4`, Lloyd's Forest Emerald `#004331`, hairline `1px` architectural grids, zero dark-mode neon gradients).
+🎨 **Interface Design System:** Crafted with **Google Stitch** ([`DESIGN.md`](DESIGN.md), Swiss Actuarial Paper & Ink — `Geist` + `Noto Sans TC/JP` + `JetBrains Mono`, warm archival paper `#FBF9F4`, Lloyd's Forest Emerald `#004331`, hairline `1px` architectural grids, zero dark-mode neon gradients), upgraded with **4-language i18n (`EN` / `繁中` / `日本語` / `ES`)**, a collapsible 3-step onboarding ribbon, plain-English quote summaries, 1-click address copy, and **4-breakpoint responsive adaptation** (`1440px` → `390px` mobile).
 
 Write any verifiable plain-English DeFi, DAO governance, exploit, or stablecoin depeg risk clause anchored on **Ethereum ENS (`clausecover.eth`)**. Three competing frontier-lab AI underwriter agents (**Anthropic**, **OpenAI**, **DeepSeek**) price the clause live against on-chain/governance telemetry and lock 100% payout collateral into a **Hedera `PolicyVault`**. Payouts require **2-of-3 independent frontier-lab verbatim-cited consensus** on a pre-signed nested Hedera Schedule (`KeyList(2-of-2: [Underwriter, Threshold(2-of-3)])`) — and the same 2-of-3 EIP-712 quorum simultaneously surges **Uniswap v4 `ClauseCoverHook`** dynamic swap fees (`0.05% -> 1.50%`) to shield LPs from event-driven toxic flow (LVR). If no event occurs, **Hedera HIP-1215 (`0x16b`)** expires the policy and refunds collateral automatically.
 
@@ -91,18 +91,20 @@ sequenceDiagram
     - Swap #3 (`ELEVATED · 0.30%` / `3000 pips`): [`0xf4bbb8ea…`](https://sepolia.etherscan.io/tx/0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68)
   - Uniswap v4 technical feedback: [`FEEDBACK.md`](FEEDBACK.md)
 - **Ethereum Sepolia Official ENSv2 (`clausecover.eth` + 6 Live Agent Subnames):**
-  - Registered live on Official Sepolia **ENSv2 `ETHRegistrar`** (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`): [`0x4e25ff5d…`](https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf) · Inspect on [`sepolia.app.ens.domains/clausecover.eth`](https://sepolia.app.ens.domains/clausecover.eth)
+  - Registered live on Official Sepolia **ENSv2 `ETHRegistrar`** (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`): [`0x4e25ff5d…`](https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf) · Inspect on Official ENSv2 Explorer [`explorer.ens.domains/clausecover.eth`](https://explorer.ens.domains/clausecover.eth)
   - Dedicated ENSv2 **`UserRegistry` Subregistry** (VerifiableFactory + EAC roles): [`0x8F0D9915e03777d290Be3651F29662A59B9911a8`](https://sepolia.etherscan.io/address/0x8F0D9915e03777d290Be3651F29662A59B9911a8)
-  - Dedicated ENSv2 **`PermissionedResolver`** (14 root records + 42 agent subname records, resolved live via official `UniversalResolver 0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`): [`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`](https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD)
+  - Dedicated ENSv2 **`PermissionedResolver`** (14 root records + 42 agent subname records, resolved live via official `UniversalResolver 0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe` with **Multicall3 RPC batching + multi-RPC failover**): [`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`](https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD)
   - **6 Live On-Chain Agent Subnames:** `actuary.clausecover.eth`, `quant.clausecover.eth`, `contrarian.clausecover.eth`, `tribunal-anthropic.clausecover.eth`, `tribunal-openai.clausecover.eth`, `tribunal-deepseek.clausecover.eth` (manifest: [`deployments/sepolia-ens.json`](deployments/sepolia-ens.json))
   - Atomic Ethereum Mainnet Commit-Reveal registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
 
-### Live UI Walkthrough Screenshots (Google Stitch — Swiss Actuarial Paper & Ink)
+### Live UI Walkthrough Screenshots (Google Stitch — Swiss Actuarial Paper & Ink · 4 Languages · Mobile-First)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
 | :---: | :---: |
 | ![Market Desk](docs/media/01-market-desk-rfq.png) | ![Tribunal](docs/media/02-tribunal-injection-blocked.png) |
-| **Uniswap v4 LP Shield & Hedera Proofs** | **ENS Policy Root & Live HCS Trail** |
+| **Uniswap v4 LP Shield & Hedera Proofs** | **ENSv2 Policy Root & Live HCS Trail** |
 | ![v4 Proofs](docs/media/03-v4-shield-and-proofs.png) | ![ENS HCS](docs/media/04-ens-and-hcs-audit.png) |
+| **Responsive Mobile Desk (`390px`)** | **Traditional Chinese (`繁中`) Localization** |
+| ![Mobile Responsive](docs/media/05-mobile-responsive.png) | ![Traditional Chinese](docs/media/06-multilang-zh-tw.png) |
 
 ---
 

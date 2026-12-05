@@ -32,6 +32,7 @@ import {
 import { runUnderwriterRfq, UNDERWRITER_DESKS } from "../agents/underwriters.mjs";
 import { evaluateClaimTribunal, TRIBUNAL_LABS } from "../agents/tribunal.mjs";
 import {
+  createEnsClients,
   resolveEnsPolicyRoot,
   resolveClauseCoverAgentDirectory,
   buildCanonicalEnsRecords
@@ -635,9 +636,12 @@ app.get("/api/ens/resolve", async (req, res) => {
   try {
     const name = String(req.query.name || process.env.MAINNET_ENS_NAME || "clausecover.eth");
     const network = String(req.query.network || "auto");
+    const sharedClients = createEnsClients();
     const [resolved, agentDirectory] = await Promise.all([
-      resolveEnsPolicyRoot(name, network),
-      name === "clausecover.eth" ? resolveClauseCoverAgentDirectory().catch(() => []) : Promise.resolve([])
+      resolveEnsPolicyRoot(name, network, sharedClients),
+      name === "clausecover.eth"
+        ? resolveClauseCoverAgentDirectory(sharedClients.sepoliaClient).catch(() => [])
+        : Promise.resolve([])
     ]);
     const hederaDep = loadJsonSafe("deployments/hedera-testnet.json");
     const sepoliaDep = loadJsonSafe("deployments/sepolia-v4.json");

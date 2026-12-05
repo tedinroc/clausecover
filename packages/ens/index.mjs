@@ -1,6 +1,7 @@
 import {
   createPublicClient,
   http,
+  fallback,
   namehash,
   parseAbi,
   encodeFunctionData,
@@ -51,15 +52,28 @@ export function dnsEncode(name) {
   return "0x" + bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * Creates Multicall3-batched, multi-RPC-fallback clients so resolving 14 root records + 42 subname records
+ * packs into 1–2 RPC calls instead of 56 concurrent HTTP requests (eliminating public RPC rate limits).
+ */
 export function createEnsClients() {
   return {
     mainnetClient: createPublicClient({
       chain: mainnet,
-      transport: http("https://ethereum-rpc.publicnode.com")
+      batch: { multicall: { batchSize: 4096, wait: 16 } },
+      transport: fallback([
+        http("https://ethereum-rpc.publicnode.com", { retryCount: 2 }),
+        http("https://eth.drpc.org", { retryCount: 2 })
+      ])
     }),
     sepoliaClient: createPublicClient({
       chain: sepolia,
-      transport: http("https://ethereum-sepolia-rpc.publicnode.com")
+      batch: { multicall: { batchSize: 4096, wait: 16 } },
+      transport: fallback([
+        http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
+        http("https://sepolia.drpc.org", { retryCount: 2 }),
+        http("https://1rpc.io/sepolia", { retryCount: 1 })
+      ])
     })
   };
 }
@@ -90,50 +104,62 @@ export const CLAUSECOVER_AGENT_SUBNAMES = [
 ];
 
 /**
- * Resolves ANY ENSv2 name on Ethereum Sepolia directly via the official UniversalResolver (0xeEeEEEeE...)
- * using ENSIP-10 DNS-encoded resolution — zero centralized backend trust.
+ * Resolves ANY ENSv2 name on Ethereum Sepolia via Official UniversalResolver (0xeEeEEEeE...)
+ * using Multicall3 batching so all addr + text reads settle cleanly in a single RPC call.
  */
-export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TEXT_KEYS) {
-  const { sepoliaClient } = createEnsClients();
+export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TEXT_KEYS, sharedClient = null) {
+  const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
   const node = namehash(ensName);
   const dnsName = dnsEncode(ensName);
 
-  let resolver = null;
-  let resolvedAddr = null;
-  const records = {};
-
-  try {
-    const [addrData, addrResolver] = await sepoliaClient.readContract({
+  const addrPromise = sepoliaClient
+    .readContract({
       address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
       abi: UNIVERSAL_RESOLVER_ABI,
       functionName: "resolve",
       args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "addr", args: [node] })]
-    });
-    resolver = addrResolver;
-    const decoded = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "addr", data: addrData });
-    if (decoded && decoded !== "0x0000000000000000000000000000000000000000") {
-      resolvedAddr = decoded;
-    }
-  } catch {}
-
-  await Promise.all(
-    textKeys.map(async (k) => {
-      try {
-        const [txtData, txtResolver] = await sepoliaClient.readContract({
-          address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-          abi: UNIVERSAL_RESOLVER_ABI,
-          functionName: "resolve",
-          args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "text", args: [node, k] })]
-        });
-        if (!resolver && txtResolver) resolver = txtResolver;
-        const val = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "text", data: txtData });
-        if (val) records[k] = val;
-      } catch {}
     })
+    .catch(() => null);
+
+  const textPromises = textKeys.map((k) =>
+    sepoliaClient
+      .readContract({
+        address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
+        abi: UNIVERSAL_RESOLVER_ABI,
+        functionName: "resolve",
+        args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "text", args: [node, k] })]
+      })
+      .then((res) => [k, res])
+      .catch(() => [k, null])
   );
 
+  const [addrRes, ...textResults] = await Promise.all([addrPromise, ...textPromises]);
+
+  let resolver = null;
+  let resolvedAddr = null;
+  if (addrRes) {
+    resolver = addrRes[1];
+    try {
+      const decoded = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "addr", data: addrRes[0] });
+      if (decoded && decoded !== "0x0000000000000000000000000000000000000000") {
+        resolvedAddr = decoded;
+      }
+    } catch {}
+  }
+
+  const records = {};
+  for (const [k, res] of textResults) {
+    if (!res) continue;
+    if (!resolver && res[1]) resolver = res[1];
+    try {
+      const val = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "text", data: res[0] });
+      if (val) records[k] = val;
+    } catch {}
+  }
+
   const registered = Boolean(
-    (resolver && resolver !== "0x0000000000000000000000000000000000000000") &&
+    resolver &&
+      resolver !== "0x0000000000000000000000000000000000000000" &&
       (resolvedAddr || Object.keys(records).length > 0)
   );
 
@@ -146,136 +172,126 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     resolvedAddr,
     records,
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-    appEnsUrl: `https://sepolia.app.ens.domains/${ensName}`
+    appEnsUrl: `https://explorer.ens.domains/${ensName}`
   };
 }
 
 /**
- * Resolves all 6 ClauseCover AI Underwriter & Tribunal agent subnames live via Sepolia ENSv2 UniversalResolver.
+ * Resolves all 6 ClauseCover AI Underwriter & Tribunal agent subnames in a shared Multicall3 batch.
  */
-export async function resolveClauseCoverAgentDirectory() {
+export async function resolveClauseCoverAgentDirectory(sharedClient = null) {
+  const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
   const keys = ["description", "agent.role", "agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId"];
-  return Promise.all(CLAUSECOVER_AGENT_SUBNAMES.map((name) => resolveSepoliaEnsv2Name(name, keys)));
+  return Promise.all(CLAUSECOVER_AGENT_SUBNAMES.map((name) => resolveSepoliaEnsv2Name(name, keys, sepoliaClient)));
 }
 
 /**
  * Resolves a live ENS policy root directly from Ethereum Mainnet OR Ethereum Sepolia ENSv2.
- * When network="auto" (default), checks Mainnet first and automatically falls through to live on-chain Sepolia ENSv2!
+ * Shares one Multicall3-batched Sepolia client for sub-second, zero-rate-limit resolution.
  */
-export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network = "auto") {
+export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network = "auto", sharedClients = null) {
+  const clients = sharedClients || createEnsClients();
   if (network === "sepolia" || network === "sepolia-ensv2") {
-    const keys = ensName.split(".").length > 2
-      ? ["description", "agent.role", "agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId", "url"]
-      : CLAUSECOVER_TEXT_KEYS;
-    return resolveSepoliaEnsv2Name(ensName, keys);
+    const keys =
+      ensName.split(".").length > 2
+        ? ["description", "agent.role", "agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId", "url"]
+        : CLAUSECOVER_TEXT_KEYS;
+    return resolveSepoliaEnsv2Name(ensName, keys, clients.sepoliaClient);
   }
 
-  const { mainnetClient } = createEnsClients();
+  const { mainnetClient, sepoliaClient } = clients;
   const node = namehash(ensName);
   const label = ensName.replace(/\.eth$/i, "");
 
-  let availableOnMainnet = null;
-  let rentPriceWei = null;
-  if (!label.includes(".")) {
+  // Run Mainnet availability/owner check AND live Sepolia ENSv2 resolution concurrently via Multicall3!
+  const mainnetChecks = (async () => {
+    let availableOnMainnet = null;
+    let rentPriceWei = null;
+    let owner = "0x0000000000000000000000000000000000000000";
+    let resolver = "0x0000000000000000000000000000000000000000";
+    const records = {};
+    let resolvedAddr = null;
+
     try {
-      availableOnMainnet = await mainnetClient.readContract({
-        address: MAINNET_ETH_REGISTRAR_CONTROLLER,
-        abi: CONTROLLER_ABI,
-        functionName: "available",
-        args: [label]
-      });
-      const price = await mainnetClient.readContract({
-        address: MAINNET_ETH_REGISTRAR_CONTROLLER,
-        abi: CONTROLLER_ABI,
-        functionName: "rentPrice",
-        args: [label, 31536000n]
-      });
-      rentPriceWei = (price.base + price.premium).toString();
+      const calls = [
+        mainnetClient.readContract({ address: MAINNET_ENS_REGISTRY, abi: ENS_REGISTRY_ABI, functionName: "owner", args: [node] }),
+        mainnetClient.readContract({ address: MAINNET_ENS_REGISTRY, abi: ENS_REGISTRY_ABI, functionName: "resolver", args: [node] })
+      ];
+      if (!label.includes(".")) {
+        calls.push(
+          mainnetClient.readContract({ address: MAINNET_ETH_REGISTRAR_CONTROLLER, abi: CONTROLLER_ABI, functionName: "available", args: [label] }).catch(() => null),
+          mainnetClient.readContract({ address: MAINNET_ETH_REGISTRAR_CONTROLLER, abi: CONTROLLER_ABI, functionName: "rentPrice", args: [label, 31536000n] }).catch(() => null)
+        );
+      }
+      const [ow, res, avail, price] = await Promise.all(calls);
+      owner = ow || owner;
+      resolver = res || resolver;
+      availableOnMainnet = avail ?? null;
+      if (price) rentPriceWei = (price.base + price.premium).toString();
+
+      if (resolver && resolver !== "0x0000000000000000000000000000000000000000") {
+        const [a, ...txts] = await Promise.all([
+          mainnetClient.readContract({ address: resolver, abi: RESOLVER_ABI, functionName: "addr", args: [node] }).catch(() => null),
+          ...CLAUSECOVER_TEXT_KEYS.map((k) =>
+            mainnetClient.readContract({ address: resolver, abi: RESOLVER_ABI, functionName: "text", args: [node, k] }).then((v) => [k, v]).catch(() => [k, ""])
+          )
+        ]);
+        resolvedAddr = a;
+        for (const [k, v] of txts) if (v) records[k] = v;
+      }
     } catch {}
-  }
 
-  let owner = "0x0000000000000000000000000000000000000000";
-  let resolver = "0x0000000000000000000000000000000000000000";
-  let resolvedAddr = null;
-  const records = {};
+    return {
+      mainnetRegistered: owner !== "0x0000000000000000000000000000000000000000",
+      availableOnMainnet,
+      rentPriceWei,
+      owner,
+      resolver,
+      resolvedAddr,
+      records
+    };
+  })();
 
-  try {
-    owner = await mainnetClient.readContract({
-      address: MAINNET_ENS_REGISTRY,
-      abi: ENS_REGISTRY_ABI,
-      functionName: "owner",
-      args: [node]
-    });
-    resolver = await mainnetClient.readContract({
-      address: MAINNET_ENS_REGISTRY,
-      abi: ENS_REGISTRY_ABI,
-      functionName: "resolver",
-      args: [node]
-    });
+  const [mRes, sRes] = await Promise.all([
+    mainnetChecks,
+    resolveSepoliaEnsv2Name(ensName, CLAUSECOVER_TEXT_KEYS, sepoliaClient).catch(() => null)
+  ]);
 
-    if (resolver && resolver !== "0x0000000000000000000000000000000000000000") {
-      try {
-        resolvedAddr = await mainnetClient.readContract({
-          address: resolver,
-          abi: RESOLVER_ABI,
-          functionName: "addr",
-          args: [node]
-        });
-      } catch {}
-
-      await Promise.all(
-        CLAUSECOVER_TEXT_KEYS.map(async (k) => {
-          try {
-            const v = await mainnetClient.readContract({
-              address: resolver,
-              abi: RESOLVER_ABI,
-              functionName: "text",
-              args: [node, k]
-            });
-            if (v) records[k] = v;
-          } catch {}
-        })
-      );
-    }
-  } catch (err) {
-    if (network === "mainnet") {
-      return { ensName, network, node, error: err.message };
-    }
-  }
-
-  const mainnetRegistered = owner !== "0x0000000000000000000000000000000000000000";
-  if (mainnetRegistered || network === "mainnet") {
-    // Also attach live Sepolia ENSv2 resolution so UI can show both Mainnet status & live on-chain ENSv2!
-    const sepoliaLive = await resolveSepoliaEnsv2Name(ensName).catch(() => null);
+  if (mRes.mainnetRegistered) {
     return {
       ensName,
-      network: mainnetRegistered ? "mainnet" : sepoliaLive?.registered ? "sepolia-ensv2" : "mainnet",
+      network: "mainnet",
       node,
-      registered: mainnetRegistered || Boolean(sepoliaLive?.registered),
-      mainnetRegistered,
-      sepoliaEnsv2Registered: Boolean(sepoliaLive?.registered),
-      availableOnMainnet,
-      estimatedOneYearRentWei: rentPriceWei,
-      owner: mainnetRegistered ? owner : null,
-      resolver: mainnetRegistered ? resolver : sepoliaLive?.resolver || null,
-      resolvedAddr: mainnetRegistered ? resolvedAddr : sepoliaLive?.resolvedAddr || null,
-      records: mainnetRegistered && Object.keys(records).length ? records : sepoliaLive?.records || {},
+      registered: true,
+      mainnetRegistered: true,
+      sepoliaEnsv2Registered: Boolean(sRes?.registered),
+      availableOnMainnet: false,
+      estimatedOneYearRentWei: mRes.rentPriceWei,
+      owner: mRes.owner,
+      resolver: mRes.resolver,
+      resolvedAddr: mRes.resolvedAddr,
+      records: Object.keys(mRes.records).length ? mRes.records : sRes?.records || {},
       universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-      appEnsUrl: mainnetRegistered
-        ? `https://app.ens.domains/${ensName}`
-        : `https://sepolia.app.ens.domains/${ensName}`,
+      appEnsUrl: `https://app.ens.domains/${ensName}`,
       mainnetAppEnsUrl: `https://app.ens.domains/${ensName}`
     };
   }
 
-  // network === "auto" and Mainnet not registered yet -> resolve live on-chain Sepolia ENSv2!
-  const sepoliaLive = await resolveSepoliaEnsv2Name(ensName);
   return {
-    ...sepoliaLive,
+    ensName,
+    network: sRes?.registered ? "sepolia-ensv2" : "mainnet",
+    node,
+    registered: Boolean(sRes?.registered),
     mainnetRegistered: false,
-    sepoliaEnsv2Registered: sepoliaLive.registered,
-    availableOnMainnet,
-    estimatedOneYearRentWei: rentPriceWei,
+    sepoliaEnsv2Registered: Boolean(sRes?.registered),
+    availableOnMainnet: mRes.availableOnMainnet,
+    estimatedOneYearRentWei: mRes.rentPriceWei,
+    owner: null,
+    resolver: sRes?.resolver || null,
+    resolvedAddr: sRes?.resolvedAddr || null,
+    records: sRes?.records || {},
+    universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
+    appEnsUrl: `https://explorer.ens.domains/${ensName}`,
     mainnetAppEnsUrl: `https://app.ens.domains/${ensName}`
   };
 }

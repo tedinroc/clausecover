@@ -403,7 +403,7 @@ async function main() {
       erc8004AgentId: sub.texts["erc8004.agentId"] ? Number(sub.texts["erc8004.agentId"]) : null,
       subnodeTx: subTx,
       etherscanTxUrl: `https://sepolia.etherscan.io/tx/${subTx}`,
-      appEnsUrl: `https://sepolia.app.ens.domains/${fullName}`
+      appEnsUrl: `https://explorer.ens.domains/${fullName}`
     });
   }
 
@@ -469,7 +469,7 @@ async function main() {
     etherscanRegisterUrl: `https://sepolia.etherscan.io/tx/${registerTx}`,
     etherscanSubregUrl: `https://sepolia.etherscan.io/address/${subregAddr}`,
     etherscanResolverUrl: `https://sepolia.etherscan.io/address/${resolverAddr}`,
-    appEnsUrl: `https://sepolia.app.ens.domains/${ensName}`,
+    appEnsUrl: `https://explorer.ens.domains/${ensName}`,
     universalResolverVerified: {
       url: verifiedUrl,
       actuaryAddr: verifiedSubAddr

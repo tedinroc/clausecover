@@ -22,7 +22,7 @@
   "etherscanRegisterUrl": "https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf",
   "etherscanSubregUrl": "https://sepolia.etherscan.io/address/0x8F0D9915e03777d290Be3651F29662A59B9911a8",
   "etherscanResolverUrl": "https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD",
-  "appEnsUrl": "https://sepolia.app.ens.domains/clausecover.eth",
+  "appEnsUrl": "https://explorer.ens.domains/clausecover.eth",
   "universalResolverVerified": {
     "url": "https://clausecover.pages.dev",
     "actuaryAddr": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E"
@@ -38,7 +38,7 @@
       "erc8004AgentId": 267,
       "subnodeTx": "0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
-      "appEnsUrl": "https://sepolia.app.ens.domains/actuary.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/actuary.clausecover.eth"
     },
     {
       "name": "quant.clausecover.eth",
@@ -50,7 +50,7 @@
       "erc8004AgentId": 268,
       "subnodeTx": "0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
-      "appEnsUrl": "https://sepolia.app.ens.domains/quant.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/quant.clausecover.eth"
     },
     {
       "name": "contrarian.clausecover.eth",
@@ -62,7 +62,7 @@
       "erc8004AgentId": 269,
       "subnodeTx": "0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
-      "appEnsUrl": "https://sepolia.app.ens.domains/contrarian.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/contrarian.clausecover.eth"
     },
     {
       "name": "tribunal-anthropic.clausecover.eth",
@@ -74,7 +74,7 @@
       "erc8004AgentId": null,
       "subnodeTx": "0x9acbc72b3dd8b3b8676ba78da9406836e85c01cc8be04732d725b78bd55b4189",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x9acbc72b3dd8b3b8676ba78da9406836e85c01cc8be04732d725b78bd55b4189",
-      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-anthropic.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/tribunal-anthropic.clausecover.eth"
     },
     {
       "name": "tribunal-openai.clausecover.eth",
@@ -86,7 +86,7 @@
       "erc8004AgentId": null,
       "subnodeTx": "0xc71fae04e11cb0caff611c24337e9f7c071e0d7bbb18507c2bf1514b23b43464",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xc71fae04e11cb0caff611c24337e9f7c071e0d7bbb18507c2bf1514b23b43464",
-      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-openai.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/tribunal-openai.clausecover.eth"
     },
     {
       "name": "tribunal-deepseek.clausecover.eth",
@@ -98,7 +98,7 @@
       "erc8004AgentId": null,
       "subnodeTx": "0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
-      "appEnsUrl": "https://sepolia.app.ens.domains/tribunal-deepseek.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/tribunal-deepseek.clausecover.eth"
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { parseEther, parseUnits, createPublicClient, createWalletClient, http, keccak256, parseAbi } from "viem";
+import { parseEther, parseUnits, createPublicClient, createWalletClient, http, fallback, keccak256, parseAbi } from "viem";
 import { sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 
@@ -19,6 +19,7 @@ import {
 import { runUnderwriterRfq, UNDERWRITER_DESKS } from "../agents/underwriters.mjs";
 import { evaluateClaimTribunal, TRIBUNAL_LABS } from "../agents/tribunal.mjs";
 import {
+  createEnsClients,
   resolveEnsPolicyRoot,
   resolveClauseCoverAgentDirectory,
   buildCanonicalEnsRecords
@@ -149,7 +150,11 @@ export default {
         });
         const sepClient = createPublicClient({
           chain: sepolia,
-          transport: http("https://ethereum-sepolia-rpc.publicnode.com")
+          batch: { multicall: { batchSize: 4096, wait: 16 } },
+          transport: fallback([
+            http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
+            http("https://sepolia.drpc.org", { retryCount: 2 })
+          ])
         });
 
         let vaultLive = null;
@@ -603,9 +608,12 @@ export default {
       if (pathname === "/api/ens/resolve" && request.method === "GET") {
         const name = url.searchParams.get("name") || "clausecover.eth";
         const network = url.searchParams.get("network") || "auto";
+        const sharedClients = createEnsClients();
         const [resolved, agentDirectory] = await Promise.all([
-          resolveEnsPolicyRoot(name, network),
-          name === "clausecover.eth" ? resolveClauseCoverAgentDirectory().catch(() => []) : Promise.resolve([])
+          resolveEnsPolicyRoot(name, network, sharedClients),
+          name === "clausecover.eth"
+            ? resolveClauseCoverAgentDirectory(sharedClients.sepoliaClient).catch(() => [])
+            : Promise.resolve([])
         ]);
         const canonicalRecords = buildCanonicalEnsRecords({
           hederaDeployment: hederaDep,
