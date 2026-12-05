@@ -7,10 +7,10 @@ import { IHederaScheduleService } from "./interfaces/IHederaScheduleService.sol"
 /// @notice Two-sided plain-English parametric DeFi protection vault on Hedera EVM.
 /// @dev Enforces four cryptographic invariants:
 ///      1. Full 100% payout collateralization locked by Underwriter at bind time; neither side can rug early.
-///      2. Payout execution is restricted exclusively to `policy.triggerAccount` — a per-policy Hedera account
-///         controlled by nested KeyList(2-of-2: [Underwriter_PreSigned, ThresholdKey(2-of-3: [LabA, LabB, LabC])]).
-///         Even if all 3 AI labs collude, Hedera consensus rejects any tx not pre-signed by the Underwriter,
-///         and PolicyVault hardcodes payout destination to `policy.buyer`.
+///      2. Payout execution is restricted to `policy.triggerAccount` — a per-policy Hedera account controlled by
+///         nested KeyList(2-of-2: [Underwriter_PreSigned, ThresholdKey(2-of-3: [LabA, LabB, LabC])]) — plus the
+///         v1 schedule creator fallback `scheduleExecutor` (removed in audited `PolicyVaultV2.sol`, which replaces
+///         it with cryptographic EIP-712 UnderwriterPreAuth signatures). PolicyVault always hardcodes `policy.buyer`.
 ///      3. Keeperless expiry auto-refund via Hedera HIP-1215 (`0x16b` `scheduleCall`), with permissionless fallback
 ///         after `expiry` so collateral is never trapped even if consensus schedule capacity is temporarily saturated.
 ///      4. On-chain lab attestation log binding each lab's HCS verbatim-evidence hash and sequence number before payout.
@@ -36,8 +36,8 @@ contract PolicyVault {
         address underwriter;           // Winning AI underwriter agent posting 100% payout collateral
         address triggerAccount;        // Dedicated Hedera KeyList(2-of-2: [UW, 2-of-3 Labs]) payer account
         address scheduleExecutor;      // ScheduleCreate originator (EVM msg.sender during Hedera scheduled exec)
-        uint256 payoutAmount;          // 100% locked collateral in weibars (HBAR)
-        uint256 premiumPaid;           // Premium paid by buyer in weibars
+        uint256 payoutAmount;          // 100% locked collateral in Hedera EVM tinybars (1 HBAR = 10^8 tinybars)
+        uint256 premiumPaid;           // Premium paid by buyer in Hedera EVM tinybars
         uint256 protocolFee;           // 0.50% fee retained by protocol treasury
         uint64 createdAt;
         uint64 expiry;                 // Consensus unix timestamp for HIP-1215 auto-expiry
@@ -187,8 +187,8 @@ contract PolicyVault {
     /// @param buyer Protected party receiving `payoutAmount` if event triggers.
     /// @param underwriter Winning AI underwriter posting collateral and earning premium.
     /// @param triggerAccount Dedicated Hedera 2-of-2 [UW, 2-of-3 Labs] account authorized to call `executePayout`.
-    /// @param payoutAmount 100% locked payout collateral (weibars).
-    /// @param premiumPaid Buyer's premium (weibars).
+    /// @param payoutAmount 100% locked payout collateral (Hedera EVM tinybars, 1 HBAR = 10^8 tinybars).
+    /// @param premiumPaid Buyer's premium (Hedera EVM tinybars).
     /// @param expiry Unix timestamp at which policy expires if not triggered.
     /// @param autoScheduleExpiry If true, invokes Hedera HIP-1215 (`0x16b`) `scheduleCall` to self-execute `expirePolicy`.
     function bindPolicy(

@@ -1,72 +1,111 @@
 {
-  "deployedAt": "2026-12-04T18:02:03.282Z",
+  "deployedAt": "2026-12-05T03:56:04.468Z",
   "network": "ethereum-sepolia",
   "chainId": 11155111,
+  "version": "2.0-directional-lvr-zero-sstore-ttl",
   "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
   "clauseCoverHook": {
-    "address": "0x100296557f2531Ef1b49bE75755C367326D56080",
-    "salt": "0x0000000000000000000000000000000000000000000000000000000000008082",
-    "deployTx": "0xcf471d047c45640d4f20b844f3ddb612406bb7ec5532c2fc63fb4ee4dc942d86",
-    "etherscanUrl": "https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080"
+    "address": "0x36B21ad1393A75F19A4894830DAA0366014F2080",
+    "salt": "0x0000000000000000000000000000000000000000000000000000000000000c41",
+    "flagMaskHex": "0x2080",
+    "eip712Version": "2",
+    "deployTx": "0x05d7fd4140cc4de693e8e85a481fb57b979f82eb427a4bb970760a0d592d37b0",
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080"
   },
   "v4Pool": {
-    "pairLabel": "ccUSD / ccETH (Liquid v4 Proof Pool)",
-    "poolId": "0xcbe9632d2e50d361f08685ca0693d24a3cf77b74d9a5e837f9e8b809d2405f6f",
+    "pairLabel": "ccUSD / ccETH (Hardened v2 Directional LVR Pool)",
+    "poolId": "0xfabbb15113797a33094d26becb0775333f7625b8d07d63cf6265126fecf49bae",
     "poolKey": {
       "currency0": "0xcee6929b9744ca56544d49e7700605934db1f9f8",
       "currency1": "0xf18a162571ae511bf98b04ed1c05c22f6b54ab0c",
       "fee": 8388608,
       "tickSpacing": 60,
-      "hooks": "0x100296557f2531Ef1b49bE75755C367326D56080"
+      "hooks": "0x36B21ad1393A75F19A4894830DAA0366014F2080"
     },
-    "initTx": "0x3ce2f9bfec559fb2d0f59e762f7515cbda58bd2fff8e84953bb76f815414470b",
-    "bindClauseTx": "0x152a4457b682b39a77a257c41802d9a20674e1bfcd7bead1c9e177000151ca8e",
-    "addLiquidityTx": "0x3aaa074e657eb75a0936909247032b31b6bdb98305b5e7a3d8a998dfff79b0d5",
-    "quorumTriggeredTx": "0xcbf6bd71ed02fe2662576967453d51b0fa7fd467fb3d401ea886666799b30eab",
-    "quorumElevationTx": "0x94bafb30e5d9ca9d581e0529111f6b8f1d4c7086038db305225daef25f16b324",
+    "clauseHash": "0xbefdcc16add9532010f8dd63bb8cbb9726d04007b3e153e3ddc83701d83b751f",
+    "ensPolicyName": "clausecover.eth",
+    "toxicZeroForOne": true,
+    "surgeTtlSec": 86400,
+    "initTx": "0x5fda4eff1b4512b07736bad604d9b93489eb10161ead3cfcd9484d360b81bd3d",
+    "bindClauseTx": "0x9687059a4e056d7fc3156c7c22826ce61a8514764285f736158fed219578b87f",
+    "addLiquidityTx": "0x8c80890a2147020b5d6f95b736317a84fc4a665dc7495cccea504ed578ee34f5",
+    "addLiquidityGas": "820335",
+    "quorumTriggeredTx": "0x0d84bb92da9bfe524d00cfa76df02bbcf6a00617a00225029fd2624c5c3c213d",
+    "quorumTriggeredGas": "175524",
+    "quorumElevationTx": "0x8f2feb3fb20b293f4c1cf66b28faa4a4bc44f7e81209d588c1dc56e7e38a2bb4",
+    "quorumElevationGas": "77699",
     "activeFeePips": 3000,
-    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x94bafb30e5d9ca9d581e0529111f6b8f1d4c7086038db305225daef25f16b324",
+    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x8f2feb3fb20b293f4c1cf66b28faa4a4bc44f7e81209d588c1dc56e7e38a2bb4",
     "liveSwaps": {
       "calm_500pips": {
-        "txHash": "0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5",
+        "txHash": "0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e",
         "feePips": 500,
         "feePct": "0.05%",
-        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5"
+        "direction": "TOXIC_DUMP (zeroForOne=true)",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e",
+        "gasUsed": "266023",
+        "amount0": "-100.000000",
+        "amount1": "98.960886",
+        "poolManagerFeePips": 500,
+        "hookFeePips": 500,
+        "isToxicDirection": false,
+        "zeroForOne": true
       },
-      "triggered_15000pips": {
-        "txHash": "0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d",
+      "triggered_toxic_15000pips": {
+        "txHash": "0xe96262197db677cc93026cf0be9eb86feb99dd7088573b1c0ffbf921bafa2947",
         "feePips": 15000,
         "feePct": "1.50%",
-        "etherscanUrl": "https://sepolia.etherscan.io/tx/0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d"
+        "direction": "TOXIC_DUMP (zeroForOne=true)",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xe96262197db677cc93026cf0be9eb86feb99dd7088573b1c0ffbf921bafa2947",
+        "gasUsed": "163138",
+        "amount0": "-100.000000",
+        "amount1": "95.627507",
+        "poolManagerFeePips": 15000,
+        "hookFeePips": 15000,
+        "isToxicDirection": true,
+        "zeroForOne": true
+      },
+      "triggered_counterflow_500pips": {
+        "txHash": "0xf949954a97407ad2dd0fd9059899408ae6a824cdd57313f183243f30ac3d647a",
+        "feePips": 500,
+        "feePct": "0.05%",
+        "direction": "PEG_RESTORE_COUNTERFLOW (zeroForOne=false)",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xf949954a97407ad2dd0fd9059899408ae6a824cdd57313f183243f30ac3d647a",
+        "gasUsed": "260676",
+        "amount0": "102.907407",
+        "amount1": "-100.000000",
+        "poolManagerFeePips": 500,
+        "hookFeePips": 500,
+        "isToxicDirection": false,
+        "zeroForOne": false
       },
       "elevated_3000pips": {
-        "txHash": "0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68",
+        "txHash": "0x947e3fbd07bf0f2065501a2569798c0e2cb1ed8d41d7b2d4850062b9dda8982e",
         "feePips": 3000,
         "feePct": "0.30%",
-        "etherscanUrl": "https://sepolia.etherscan.io/tx/0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68"
+        "direction": "TOXIC_DUMP (zeroForOne=true)",
+        "etherscanUrl": "https://sepolia.etherscan.io/tx/0x947e3fbd07bf0f2065501a2569798c0e2cb1ed8d41d7b2d4850062b9dda8982e",
+        "gasUsed": "163151",
+        "amount0": "-100.000000",
+        "amount1": "96.865233",
+        "poolManagerFeePips": 3000,
+        "hookFeePips": 3000,
+        "isToxicDirection": true,
+        "zeroForOne": true
       }
     },
-    "swapsGuarded": 3,
+    "swapsGuarded": 4,
     "surgeSwapsProtected": 2
   },
   "router": {
-    "address": "0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de",
-    "deployTx": "0x96db4ca0cf1f804bc3cdc74946df92886848db27cbdc4b6086c65427903a9259",
-    "etherscanUrl": "https://sepolia.etherscan.io/address/0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de"
+    "address": "0xb9fd33b2a1059dc5dfaca23916193a007e85df50",
+    "deployTx": "0x1ff9d88c3e54b6aefcb87097881389a1580292158984199fedda3d0e5f329e04",
+    "version": "2.0-caller-scoped-salt-deadline-slippage",
+    "etherscanUrl": "https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50"
   },
-  "legacyUsdcWethPool": {
-    "poolId": "0x02e22ab9d8778603f74d9f9b7085a712248d79d9521ed9e87f61e2eb87edeb4a",
-    "poolKey": {
-      "currency0": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
-      "currency1": "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14",
-      "fee": 8388608,
-      "tickSpacing": 60,
-      "hooks": "0x100296557f2531Ef1b49bE75755C367326D56080"
-    },
-    "initTx": "0x5185ec56c5b294119272b1ede3d9fbe58b8619c9db3a3f865e558b18357820fb",
-    "bindClauseTx": "0x80853b512952a4535b60a9b33cf37c3e90109bd4a17265dc23a3a82b2e08888a",
-    "quorumElevationTx": "0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6",
-    "activeFeePips": 3000,
-    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x6df5b995f756b926e7bb7f6115d81587cc46a1dc05338667d4a2feb960fab0c6"
-  }
+  "tribunalLabs": [
+    "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+    "0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23",
+    "0x355afb488cea771aF7C16c2a009F0F49460f0588"
+  ]
 }

@@ -1,10 +1,11 @@
 /**
  * Sanctioned OpenCode Go Multi-Lab LLM Gateway
  * Supports independent frontier labs across Anthropic Messages, OpenAI Responses,
- * OpenAI Chat Completions, and Google GenerateContent protocols.
+ * and OpenAI Chat Completions protocols with strict timeouts and explicit API key passing.
  */
 
-const USER_AGENT = "clausecover-agent/1.0";
+const USER_AGENT = "clausecover-agent/2.0";
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 export const MODEL_PROFILES = {
   anthropic: {
@@ -24,35 +25,20 @@ export const MODEL_PROFILES = {
     model: "deepseek-v4.1-flash",
     protocol: "openai-chat",
     url: "https://opencode.ai/inference/go/openai/v1/chat/completions"
-  },
-  zhipu: {
-    lab: "ZhipuAI",
-    model: "glm-5.3-flash",
-    protocol: "openai-chat",
-    url: "https://opencode.ai/inference/go/openai/v1/chat/completions"
-  },
-  google: {
-    lab: "Google",
-    model: "gemini-4-argon",
-    protocol: "google-generate",
-    url: "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon:generateContent"
   }
 };
 
 function extractJson(rawText) {
   const cleaned = String(rawText || "").trim();
-  // Try direct parse first
   try {
     return JSON.parse(cleaned);
   } catch {}
-  // Strip ```json fences
   const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced) {
     try {
       return JSON.parse(fenced[1].trim());
     } catch {}
   }
-  // Extract first balanced JSON object
   const first = cleaned.indexOf("{");
   const last = cleaned.lastIndexOf("}");
   if (first >= 0 && last > first) {
@@ -61,8 +47,16 @@ function extractJson(rawText) {
   throw new Error(`Invalid JSON from model: ${cleaned.slice(0, 220)}`);
 }
 
-export async function callFrontierModel({ provider, systemPrompt, userPrompt, sessionId, apiKey, maxTokens = 2048 }) {
-  const key = apiKey || process.env.OPENCODE_GO_API_KEY;
+export async function callFrontierModel({
+  provider,
+  systemPrompt,
+  userPrompt,
+  sessionId,
+  apiKey,
+  maxTokens = 2048,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+}) {
+  const key = apiKey || (typeof process !== "undefined" ? process.env?.OPENCODE_GO_API_KEY : null);
   if (!key) throw new Error("Missing OPENCODE_GO_API_KEY");
   const profile = MODEL_PROFILES[provider];
   if (!profile) throw new Error(`Unknown provider: ${provider}`);
@@ -76,6 +70,7 @@ export async function callFrontierModel({ provider, systemPrompt, userPrompt, se
     "User-Agent": USER_AGENT,
     "x-opencode-session": sessionId || `clausecover-${provider}`
   };
+  const signal = AbortSignal.timeout(timeoutMs);
 
   if (profile.protocol === "anthropic-messages") {
     const r = await fetch(profile.url, {
@@ -90,7 +85,8 @@ export async function callFrontierModel({ provider, systemPrompt, userPrompt, se
         max_tokens: maxTokens,
         system: systemPrompt,
         messages: [{ role: "user", content: userPrompt }]
-      })
+      }),
+      signal
     });
     httpStatus = r.status;
     const j = await r.json();
@@ -109,7 +105,8 @@ export async function callFrontierModel({ provider, systemPrompt, userPrompt, se
         max_output_tokens: maxTokens,
         instructions: systemPrompt,
         input: userPrompt
-      })
+      }),
+      signal
     });
     httpStatus = r.status;
     const j = await r.json();
@@ -134,28 +131,13 @@ export async function callFrontierModel({ provider, systemPrompt, userPrompt, se
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt }
         ]
-      })
+      }),
+      signal
     });
     httpStatus = r.status;
     const j = await r.json();
     if (!r.ok) throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || JSON.stringify(j).slice(0, 180)}`);
     rawText = j.choices?.[0]?.message?.content || "";
-  } else if (profile.protocol === "google-generate") {
-    const r = await fetch(profile.url, {
-      method: "POST",
-      headers: {
-        ...baseHeaders,
-        "x-goog-api-key": key,
-        Authorization: `Bearer ${key}`
-      },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }]
-      })
-    });
-    httpStatus = r.status;
-    const j = await r.json();
-    if (!r.ok) throw new Error(`${profile.model} HTTP ${r.status}: ${j?.error?.message || JSON.stringify(j).slice(0, 180)}`);
-    rawText = j.candidates?.[0]?.content?.parts?.[0]?.text || "";
   }
 
   const parsed = extractJson(rawText);

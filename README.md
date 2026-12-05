@@ -4,20 +4,11 @@
 
 **A Two-Sided Plain-English Parametric DeFi Protection Market.**
 
-🌐 **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.pages.dev  
-🎨 **Interface Design System:** Crafted with **Google Stitch** ([`DESIGN.md`](DESIGN.md), Swiss Actuarial Paper & Ink — `Geist` + `Noto Sans TC/JP` + `JetBrains Mono`, warm archival paper `#FBF9F4`, Lloyd's Forest Emerald `#004331`, hairline `1px` architectural grids, zero dark-mode neon gradients), upgraded with **4-language i18n (`EN` / `繁中` / `日本語` / `ES`)**, a collapsible 3-step onboarding ribbon, plain-English quote summaries, 1-click address copy, and **4-breakpoint responsive adaptation** (`1440px` → `390px` mobile).
+> Write any verifiable plain-English DeFi risk → 3 competing AI desks pull their parameters from ENSv2 and price it live with locked Hedera collateral → 2-of-3 verbatim-cited labs settle claims & auto-surge directional Uniswap v4 LP fees.
 
-Write any verifiable plain-English DeFi, DAO governance, exploit, or stablecoin depeg risk clause anchored on **Ethereum ENS (`clausecover.eth`)**. Three competing frontier-lab AI underwriter agents (**Anthropic**, **OpenAI**, **DeepSeek**) price the clause live against on-chain/governance telemetry and lock 100% payout collateral into a **Hedera `PolicyVault`**. Payouts require **2-of-3 independent frontier-lab verbatim-cited consensus** on a pre-signed nested Hedera Schedule (`KeyList(2-of-2: [Underwriter, Threshold(2-of-3)])`) — and the same 2-of-3 EIP-712 quorum simultaneously surges **Uniswap v4 `ClauseCoverHook`** dynamic swap fees (`0.05% -> 1.50%`) to shield LPs from event-driven toxic flow (LVR). If no event occurs, **Hedera HIP-1215 (`0x16b`)** expires the policy and refunds collateral automatically.
-
-Built from scratch by `@tedinroc` for **ETHGlobal Agentic Markets 2026** (Dec 3–6, 2026).
-
----
-
-## Why ClauseCover? (The Market Gap)
-
-1. **Stop-losses fail during black swans:** When a protocol is exploited, a stablecoin depegs, or a DAO votes to dissolve governance, AMM liquidity vanishes and slippage destroys stop-loss sellers.
-2. **Prediction markets don't cover long-tail bespoke risk:** Curated platforms like Polymarket list ~200 standardized events and require deep upfront orderbooks; UMA disputes take 48 hours.
-3. **AI unlocks instant two-sided underwriting for arbitrary clauses:** Competing multi-lab AI underwriters read any verifiable plain-English clause + live telemetry (e.g., Snapshot DAO votes) and quote competitive collateralized premiums in seconds — turning uninsurable long-tail DeFi risks into an instant two-sided agentic market.
+- **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.pages.dev
+- **Design System:** Google Stitch *Swiss Actuarial Paper & Ink* ([`DESIGN.md`](DESIGN.md) — `Geist` + `Noto Sans TC/JP` + `JetBrains Mono`, warm archival paper `#FBF9F4`, WCAG AA contrast, **4-language i18n (`EN` / `繁中` / `日本語` / `ES`)**, 3-step guided UX, and full 4-breakpoint responsive adaptation).
+- Built from scratch by `@tedinroc` for **ETHGlobal Agentic Markets 2026** (Dec 3–6, 2026).
 
 ---
 
@@ -26,112 +17,103 @@ Built from scratch by `@tedinroc` for **ETHGlobal Agentic Markets 2026** (Dec 3�
 ```mermaid
 sequenceDiagram
     actor Buyer as Policyholder / DeFi Agent
-    participant ENS as Ethereum ENS (clausecover.eth)
+    participant ENS as Ethereum Sepolia ENSv2 (clausecover.eth + ENSIP-25)
     participant UW as 3 Competing AI Underwriters (Anthropic / OpenAI / DeepSeek)
-    participant Vault as Hedera PolicyVault (0.0.11732331)
-    participant HSS as Hedera Schedule Service + HIP-1215 (0x16b)
-    participant HCS as Hedera HCS Audit Topic (0.0.11732235)
-    participant Trib as 2-of-3 Isolated Frontier-Lab Tribunal
-    participant V4 as Uniswap v4 ClauseCoverHook (Sepolia)
+    participant Vault as Hedera PolicyVault (0.0.11732331) + HCS (0.0.11732235)
+    participant Trib as 2-of-3 Isolated Frontier-Lab Claims Tribunal
+    participant V4 as Sepolia Uniswap v4 ClauseCoverHook v2 (0x36B2...2080)
 
-    Buyer->>ENS: 1. Anchor canonical plain-English clause, allowlisted sources & clauseHash
-    Buyer->>UW: 2. Request competing quotes (live Snapshot / DeFiLlama context)
-    UW->>Buyer: 3. Return live probability estimates, risk loading & competing HBAR bids
-    Buyer->>Vault: 4. Bind lowest valid bid (locks 100% payout collateral + 0.5% protocol fee)
-    Vault->>HSS: 5a. Self-schedule expirePolicy(id) via HIP-1215 (0x16b)
-    UW->>HSS: 5b. Pre-sign ScheduleCreate(executePayout) on KeyList(2-of-2 [UW, 2-of-3 Labs])
-    alt Verified Primary Source Match (2-of-3 Labs Pass Verbatim + Anti-Injection Gate)
-        Trib->>HCS: 6a. Publish signed verbatim quotes & SHA-256 evidence hash
-        Trib->>Vault: 6b. recordLabAttestation(id, true, evidenceHash, hcsSeq)
-        Trib->>HSS: 6c. 2-of-3 Labs submit ScheduleSign -> Hedera executes instant payout!
-        Trib->>V4: 6d. 2-of-3 EIP-712 signatures surge v4 beforeSwap fee (0.05% -> 1.50%)!
-    else Hostile Prompt Injection / Untrusted Domain / 1-of-3 Split
-        Trib->>HCS: 7. Log blocked attack -> 0/3 sigs -> Hedera network refuses payout
+    Buyer->>ENS: 1. Resolve desk risk_loading & anchor canonical clauseHash (policy-N.clausecover.eth)
+    Buyer->>UW: 2. Request live 3-lab RFQ (Snapshot + Hedera SaucerSwap V2 telemetry)
+    UW->>Buyer: 3. Return Zod-validated quotes or decline ambiguous / >85% adverse selection
+    Buyer->>Vault: 4. Bind lowest valid bid (locks 100% payout collateral + HIP-1215 expiry + mints ENSv2 subname)
+    alt Verified Primary Source Match (Live HTTPS Fetch or Sandbox, 2-of-3 Verbatim Consensus)
+        Trib->>Vault: 5a. Publish HCS rationale + 2-of-3 lab attestations + Nested KeyList payout
+        Trib->>V4: 5b. Same 2 signing labs auto-relay EIP-712 v2 alert -> Toxic 1.50% / Restore 0.05% (24h TTL)
+    else Prompt Injection / Zero-Width Smuggling / Untrusted Domain / Unclosed Vote
+        Trib->>Vault: 6. Deterministic code gates + single-lab veto block payout (0/3 signatures)
     else Expiry Reached Without Trigger
-        HSS->>Vault: 8. HIP-1215 (0x16b) executes expirePolicy -> 100% collateral refunded to UW
+        Vault-->>UW: 7. HIP-1215 (0x16b) / permissionless expiry refunds 100% collateral to underwriter
     end
 ```
 
 ---
 
-## Cryptographic Invariants (Zero Single-Point-of-Failure)
+## Hardened Security & Engineering Invariants (Verified via 19/19 Foundry + Fuzz Tests)
 
-- **Underwriter cannot rug early:** Collateral sits in `PolicyVault.sol`; `expirePolicy()` reverts before `block.timestamp >= expiry`.
-- **Compromised / prompt-injected AI lab cannot drain funds:**
-  1. Deterministic code gates (domain allowlist, prompt-injection pre-screen, and character-for-character verbatim substring verification) run **before** any lab key can sign.
-  2. Hedera consensus natively enforces `KeyList(2-of-2: [Underwriter_PreSigned, ThresholdKey(2-of-3: [LabA, LabB, LabC])])` — 1 tricked lab (`1/3`) cannot execute the schedule, and **even all 3 labs colluding cannot create an unauthorized transaction without the Underwriter's pre-signature**.
-  3. `PolicyVault.executePayout()` hardcodes `recipient = policy.buyer` and verifies `triggerAttestations >= 2` on-chain.
-- **Hedera EVM engineering lessons verified live on Testnet:**
-  - JSON-RPC `value` uses weibars (`10^18`) while Hedera EVM `msg.value` delivers tinybars (`10^8`); `PolicyVault` natively settles exact tinybar payouts.
-  - Hedera HIP-1215 (`0x16b`) executes at the consensus second whose EVM `block.timestamp` reflects block start (`-1s`), so `PolicyVault` schedules `expiry + 3s` plus a permissionless expiry safety net.
+1. **Deterministic AI Security Gates (`packages/core/index.mjs`, `packages/agents/tribunal.mjs`):**
+   - Fail-closed HTTPS domain allowlist (rejects empty allowlists, non-`https:`, embedded `user:pass@`, trailing dots).
+   - Unicode `NFKC` normalization + zero-width/bidi character stripping + leetspeak folding + multi-language injection patterns + per-request cryptographic nonce delimiters (`<untrusted_source_<hex>>`) preventing XML tag breakout.
+   - Fail-closed single-lab injection veto (1 lab detecting injection blocks quorum even if 2 labs disagree) + character-exact verbatim substring gate + `zod` schema validation preventing `NaN` quotes.
+   - Live server-side HTTPS primary-source fetching (`fetchMode: "live"`) with TLS SHA-256 provenance alongside an explicitly fenced adversarial red-team sandbox.
+2. **Uniswap v4 Directional LVR Shield & Hardened Router (`ClauseCoverHook.sol` v2 + `ClauseCoverV4Router.sol` v2):**
+   - **Directional Asymmetric LVR:** Penalizes toxic dump direction (`zeroForOne == toxicZeroForOne`) up to `1.50%` while keeping peg-restoring counter-flow at `0.05%` so stabilizing arbitrageurs heal the pool.
+   - **Zero-SSTORE `beforeSwap` Hot Path:** Reads 1 packed storage slot (~`29,838` avg gas, **0 SSTOREs** proven via Foundry `vm.record()`).
+   - **Automatic 24h TTL Decay** (`surgeExpiresAt`), one-time immutable `bindPoolClause`, monotonic `hcsSequence`, and fork-safe `DOMAIN_SEPARATOR()`.
+   - **Caller-Scoped Router LP Positions:** `ClauseCoverV4Router v2` namespaces every LP `salt` via `keccak256(abi.encode(msg.sender, userSalt))`, splits `addLiquidity`/`removeLiquidity`, and enforces `deadline` + `minAmountOut` slippage bounds.
+3. **Hedera EVM Engineering Discoveries & Hardened `PolicyVaultV2.sol`:**
+   - Live Proof #2 (`0.0.11732347`) proved on Hedera Testnet that HIP-1215 (`0x16b`) fires at consensus second `T` where EVM `block.timestamp` reflects block start (`T - 1s`), triggering our permissionless fallback (`0xdea37de3…`) and returning 100% of collateral.
+   - Incorporating all red-team audit findings, [`contracts/src/PolicyVaultV2.sol`](contracts/src/PolicyVaultV2.sol) (9/9 Foundry tests) adds `+3s` HIP-1215 buffer above a disjoint settlement grace window, removes the v1 `scheduleExecutor` fallback in favor of cryptographic EIP-712 `UnderwriterPayoutPreAuth`, isolates the HIP-1215 gas tank from locked collateral (`availableGasTank()`), snapshots immutable per-policy `policyLabs` keyed by `address`, allows `NOT_TRIGGERED → TRIGGERED` upgrades, and uses DoS-immune pull-fallback settlement (`claimableBalances`).
 
 ---
 
 ## Live On-Chain Deployments & Verifiable Proofs
 
-*(Populated directly from live manifests in [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json) and [`deployments/sepolia-v4.json`](deployments/sepolia-v4.json).)*
+### 1. Hedera Testnet (`chainId 296` · [`deployments/hedera-testnet.json`](deployments/hedera-testnet.json))
+- `PolicyVault.sol`: [`0.0.11732331`](https://hashscan.io/testnet/contract/0.0.11732331) (`0x8fd6261b2ceed116dac23dc7af39c4b7db059f68`) · Audited v2 upgrade ready in [`PolicyVaultV2.sol`](contracts/src/PolicyVaultV2.sol)
+- HCS Audit Ledger: [`0.0.11732235`](https://hashscan.io/testnet/topic/0.0.11732235)
+- Canonical **ERC-8004 Identity Registry** (`0x8004A818BFB912233c491871b3d84c89A494BD9e`) + valid EIP-8004 JSON at `/api/agents/{actuary,quant,contrarian}/registration.json`:
+  - **Actuary Vault (`#267`)** [`0x731b8d54…`](https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96) · **QuantDesk Pricer (`#268`)** [`0x58cda584…`](https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9) · **EventDesk Contrarian (`#269`)** [`0x9b3416cd…`](https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3)
+- Live **SaucerSwap V2** Telemetry Feeds: USDC/DAI Pool [`0.0.2661063`](https://hashscan.io/testnet/contract/0.0.2661063) & WHBAR/SAUCE Pool [`0.0.2661057`](https://hashscan.io/testnet/contract/0.0.2661057) (plus dry-run verified SwapRouter `0.0.1414040` script [`scripts/run-hedera-saucerswap-swap.mjs`](scripts/run-hedera-saucerswap-swap.mjs))
+- Proof #1 (`PAID_OUT`, `+0.5 HBAR` via nested `KeyList` `triggerAccount`): Schedule [`0.0.11732337`](https://hashscan.io/testnet/schedule/0.0.11732337) · Trigger [`0.0.11732332`](https://hashscan.io/testnet/account/0.0.11732332)
+- Proof #2 (`EXPIRED_REFUNDED` — HIP-1215 `T-1s` discovery + permissionless refund): Schedule [`0.0.11732347`](https://hashscan.io/testnet/schedule/0.0.11732347) · Refund Tx [`0xdea37de3…`](https://hashscan.io/testnet/transaction/0xdea37de316911cfb5c05fb102cf91ec599f770606c63d63f1d44ee138816f10b)
+- Proof #3 (`ACTIVE` Pre-Registered Flagship — Ampleforth DAO vote closing **Sun Dec 6, 2026 15:58 UTC**): Schedule [`0.0.11732410`](https://hashscan.io/testnet/schedule/0.0.11732410) · Bind Tx [`0xcd04b25d…`](https://hashscan.io/testnet/transaction/0xcd04b25d1a067caf8c731f99d6a28470bbfde8dae0822b6a24831c914504b20b) · HCS Seq `#6`
 
-- **Hedera Testnet (`chainId 296`):**
-  - `PolicyVault.sol`: [`0.0.11732331`](https://hashscan.io/testnet/contract/0.0.11732331) (`0x8fd6261b2ceed116dac23dc7af39c4b7db059f68`)
-  - HCS Audit Ledger: [`0.0.11732235`](https://hashscan.io/testnet/topic/0.0.11732235)
-  - Canonical **ERC-8004 Identity Registry** (`0x8004A818BFB912233c491871b3d84c89A494BD9e`): All 3 AI Underwriter Agents minted on-chain — **Actuary Vault (`#267`)** [`0x731b8d54…`](https://hashscan.io/testnet/transaction/0x731b8d54ddf22d325c129669c64d815f414ab3191a5bc18021be933f53566a96), **QuantDesk Pricer (`#268`)** [`0x58cda584…`](https://hashscan.io/testnet/transaction/0x58cda5841c931b7339ca8dc792fab34dec6f141f88d47a97e8ec4bc465efdfc9), **EventDesk Contrarian (`#269`)** [`0x9b3416cd…`](https://hashscan.io/testnet/transaction/0x9b3416cdbd5d8f0a2f5db12ef53c2fb0ef8f782ab92a9f697348313d156c0ef3)
-  - Live **SaucerSwap V2** Telemetry Feeds: USDC/DAI Pool [`0.0.2661063`](https://hashscan.io/testnet/contract/0.0.2661063) & WHBAR/SAUCE Pool [`0.0.2661057`](https://hashscan.io/testnet/contract/0.0.2661057) (`slot0()` + `liquidity()` injected live into 3-lab underwriting RFQs)
-  - Live Proof #1 (2-of-3 Nested Schedule Payout — `+0.5 HBAR` natively paid by Hedera Consensus): Schedule [`0.0.11732337`](https://hashscan.io/testnet/schedule/0.0.11732337) · Trigger Account [`0.0.11732332`](https://hashscan.io/testnet/account/0.0.11732332)
-  - Live Proof #2 (HIP-1215 `0x16b` Auto-Expiry Schedule + Fallback Refund): Schedule [`0.0.11732347`](https://hashscan.io/testnet/schedule/0.0.11732347) · Expiry Settlement Tx [`0xdea37de3…`](https://hashscan.io/testnet/transaction/0xdea37de316911cfb5c05fb102cf91ec599f770606c63d63f1d44ee138816f10b)
-  - Live Proof #3 (Pre-Registered Weekend Flagship — Live Ampleforth DAO Dissolution Vote closing Sat Dec 5, 2026): Schedule [`0.0.11732410`](https://hashscan.io/testnet/schedule/0.0.11732410) · Bind Tx [`0xcd04b25d…`](https://hashscan.io/testnet/transaction/0xcd04b25d1a067caf8c731f99d6a28470bbfde8dae0822b6a24831c914504b20b) · HCS Pre-Reg Seq `#6`
-- **Ethereum Sepolia (`chainId 11155111` — Official Uniswap v4):**
-  - `ClauseCoverHook.sol` (`CREATE2` flag mask `0x2080`: `BEFORE_INITIALIZE | BEFORE_SWAP`): [`0x100296557f2531Ef1b49bE75755C367326D56080`](https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080)
-  - `ClauseCoverV4Router.sol` (`IUnlockCallback` liquidity & swap router): [`0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de`](https://sepolia.etherscan.io/address/0x01dcf192f7d6232b3bd306c7ae0d8842c6c6f3de)
-  - Official Uniswap v4 `PoolManager`: `0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`
-  - **Live Dynamic-Fee `beforeSwap` Execution Proofs Across All 3 Regimes (`swapsGuarded = 3`, `surgeSwapsProtected = 2`):**
-    - Add Liquidity Tx: [`0x3aaa074e…`](https://sepolia.etherscan.io/tx/0x3aaa074e657eb75a0936909247032b31b6bdb98305b5e7a3d8a998dfff79b0d5)
-    - Swap #1 (`CALM · 0.05%` / `500 pips`): [`0xa355484e…`](https://sepolia.etherscan.io/tx/0xa355484e4473601a953dc41efa234d27cd54c6a95daeabf13a292e1e35e884c5)
-    - 2-of-3 EIP-712 Quorum Surge (`CALM → TRIGGERED 1.50%`): [`0xcbf6bd71…`](https://sepolia.etherscan.io/tx/0xcbf6bd71ed02fe2662576967453d51b0fa7fd467fb3d401ea886666799b30eab)
-    - Swap #2 (`TRIGGERED · 1.50%` / `15000 pips` — **30× LVR Surge**): [`0x16c9af6c…`](https://sepolia.etherscan.io/tx/0x16c9af6c3ff24ea08a27a395a437d1595dc62955112eee8c730ee29f41bf212d)
-    - Swap #3 (`ELEVATED · 0.30%` / `3000 pips`): [`0xf4bbb8ea…`](https://sepolia.etherscan.io/tx/0xf4bbb8eabea785b5dacf59ea361826b441f00790fed778bbbca0164b77fb0f68)
-  - Uniswap v4 technical feedback: [`FEEDBACK.md`](FEEDBACK.md)
-- **Ethereum Sepolia Official ENSv2 (`clausecover.eth` + 6 Live Agent Subnames):**
-  - Registered live on Official Sepolia **ENSv2 `ETHRegistrar`** (`0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3`): [`0x4e25ff5d…`](https://sepolia.etherscan.io/tx/0x4e25ff5d5bdd31939010089da5a071f4ab7d687f2d55de729d166b347256e1bf) · Inspect on Official ENSv2 Explorer [`explorer.ens.domains/clausecover.eth`](https://explorer.ens.domains/clausecover.eth)
-  - Dedicated ENSv2 **`UserRegistry` Subregistry** (VerifiableFactory + EAC roles): [`0x8F0D9915e03777d290Be3651F29662A59B9911a8`](https://sepolia.etherscan.io/address/0x8F0D9915e03777d290Be3651F29662A59B9911a8)
-  - Dedicated ENSv2 **`PermissionedResolver`** (14 root records + 42 agent subname records, resolved live via official `UniversalResolver 0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe` with **Multicall3 RPC batching + multi-RPC failover**): [`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`](https://sepolia.etherscan.io/address/0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD)
-  - **6 Live On-Chain Agent Subnames:** `actuary.clausecover.eth`, `quant.clausecover.eth`, `contrarian.clausecover.eth`, `tribunal-anthropic.clausecover.eth`, `tribunal-openai.clausecover.eth`, `tribunal-deepseek.clausecover.eth` (manifest: [`deployments/sepolia-ens.json`](deployments/sepolia-ens.json))
-  - Atomic Ethereum Mainnet Commit-Reveal registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+### 2. Ethereum Sepolia Official Uniswap v4 (`chainId 11155111` · [`deployments/sepolia-v4.json`](deployments/sepolia-v4.json))
+- `ClauseCoverHook v2` (`CREATE2` mask `0x2080`, directional LVR + 24h TTL + 0-SSTORE `beforeSwap`): [`0x36B21ad1393A75F19A4894830DAA0366014F2080`](https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080)
+- `ClauseCoverV4Router v2` (caller-scoped LP salt + deadline + slippage): [`0xb9fd33b2a1059dc5dfaca23916193a007e85df50`](https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50)
+- Official `PoolManager`: `0xE03A1074c86CFeDd5C142C4F04F1a1536e203543` · Pool ID: `0xfabbb151…f49bae`
+- **4 Live Directional `beforeSwap` Proofs (Exact Decoded `PoolManager.Swap` Receipts):**
+  - Add Liquidity (`10,000e18`): [`0x8c80890a…`](https://sepolia.etherscan.io/tx/0x8c80890a2147020b5d6f95b736317a84fc4a665dc7495cccea504ed578ee34f5)
+  - Swap #1 (`CALM · 0.05% · zeroForOne=true`): `-100 → +98.9609` · [`0x9d4dd3ed…`](https://sepolia.etherscan.io/tx/0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e)
+  - 2-of-3 EIP-712 v2 Surge (`CALM → TRIGGERED`): [`0x0d84bb92…`](https://sepolia.etherscan.io/tx/0x0d84bb92da9bfe524d00cfa76df02bbcf6a00617a00225029fd2624c5c3c213d)
+  - Swap #2 (`TRIGGERED · Toxic Dump 1.50% · zeroForOne=true`): `-100 → +95.6275` (**30× LVR Surge**, `163,138 gas`) · [`0xe9626219…`](https://sepolia.etherscan.io/tx/0xe96262197db677cc93026cf0be9eb86feb99dd7088573b1c0ffbf921bafa2947)
+  - Swap #3 (`TRIGGERED · Peg-Restoring Counter-Flow 0.05% · zeroForOne=false`): `-100 → +102.9074` (**Asymmetric LVR Shield**) · [`0xf949954a…`](https://sepolia.etherscan.io/tx/0xf949954a97407ad2dd0fd9059899408ae6a824cdd57313f183243f30ac3d647a)
+  - Swap #4 (`ELEVATED · Toxic Dump 0.30% · zeroForOne=true`): `-100 → +96.8652` (`163,151 gas`) · [`0x947e3fbd…`](https://sepolia.etherscan.io/tx/0x947e3fbd07bf0f2065501a2569798c0e2cb1ed8d41d7b2d4850062b9dda8982e)
+- Empirical Gas & Developer Feedback: [`FEEDBACK.md`](FEEDBACK.md)
 
-### Live UI Walkthrough Screenshots (Google Stitch — Swiss Actuarial Paper & Ink · 4 Languages · Mobile-First)
+### 3. Ethereum Sepolia Official ENSv2 + ENSIP-25 (`clausecover.eth` · [`deployments/sepolia-ens.json`](deployments/sepolia-ens.json))
+- Root registered live on Official ENSv2 `ETHRegistrar`: [`explorer.ens.domains/clausecover.eth`](https://explorer.ens.domains/clausecover.eth) (`tx 0x4e25ff5d…`)
+- Dedicated ENSv2 `UserRegistry` (`0x8F0D9915e03777d290Be3651F29662A59B9911a8`) + `PermissionedResolver` (`0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD`) resolved via Multicall3 `UniversalResolver` (`0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe`)
+- **ENSIP-25 + Distinct Desk Keys (`tx 0x16d08a11…`):** `agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][267/268/269] = "1"` + 3 distinct EVM addresses for `actuary.clausecover.eth`, `quant.clausecover.eth`, `contrarian.clausecover.eth` (plus 3 tribunal verifier subnames)
+- **Live Policy Subname Minting:** [`policy-3.clausecover.eth`](https://explorer.ens.domains/policy-3.clausecover.eth) (`tx 0x5692f79a…`) live on-chain with exact canonical `policy.hash` matching `ClauseCoverHook v2`; new sandbox binds mint `policy-<id>.clausecover.eth` dynamically!
+- Mainnet atomic registrar ready: [`scripts/register-mainnet-ens.mjs`](scripts/register-mainnet-ens.mjs)
+
+### Live UI Walkthrough Screenshots (Google Stitch — 4 Languages · Mobile-First)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
 | :---: | :---: |
 | ![Market Desk](docs/media/01-market-desk-rfq.png) | ![Tribunal](docs/media/02-tribunal-injection-blocked.png) |
-| **Uniswap v4 LP Shield & Hedera Proofs** | **ENSv2 Policy Root & Live HCS Trail** |
+| **Directional Uniswap v4 Shield & Hedera Proofs** | **Interactive ENSv2 Resolver & Live HCS Trail** |
 | ![v4 Proofs](docs/media/03-v4-shield-and-proofs.png) | ![ENS HCS](docs/media/04-ens-and-hcs-audit.png) |
 | **Responsive Mobile Desk (`390px`)** | **Traditional Chinese (`繁中`) Localization** |
 | ![Mobile Responsive](docs/media/05-mobile-responsive.png) | ![Traditional Chinese](docs/media/06-multilang-zh-tw.png) |
 
 ---
 
-## Lean Business Model Canvas (Feasibility & Hedera Network Growth)
-
-| Pillar | ClauseCover Design |
-| :--- | :--- |
-| **Customer Segments** | DAO treasuries, DeFi LPs exposed to LVR/exploit/depeg events, autonomous trading agents hedging long-tail governance risk, and AI capital desks seeking uncorrelated underwriting yield. |
-| **Unique Value Proposition** | Instant 5-second two-sided quotes on any verifiable plain-English DeFi clause with 100% locked collateral, 2-of-3 verbatim-cited multi-lab settlement, and unified Uniswap v4 LP surge protection. |
-| **Revenue Model** | **0.50% (`50 bps`) protocol origination fee** accrued on-chain in `PolicyVault.protocolFeesAccrued` on every bound policy premium + future LP shield fee share. |
-| **Hedera Network Impact** | Every bound policy organically creates **1 new Hedera account** (per-policy nested `triggerAccount`), **2 Hedera Schedules** (native pre-signed payout + HIP-1215 `0x16b` auto-expiry), and **4–6 HCS consensus messages** — driving sustainable Hedera account growth & TPS. |
-| **Unfair Advantage** | Native Hedera nested `KeyList` + HIP-1215 zero-keeper settlement costs fractions of a cent, making micro-duration bespoke DeFi policies economically viable where Ethereum L1 gas makes them impossible. |
-
----
-
 ## Quick Start & Verification
 
 ```bash
-# 1. Run Foundry contract tests (PolicyVault + ClauseCoverHook)
+# 1. Install dependencies (works out-of-the-box — contract ABIs are tracked in packages/core/abis.mjs)
+npm install
+
+# 2. Run all 19 hardened Foundry unit & fuzz tests (PolicyVaultV2 + ClauseCoverHook v2 + ClauseCoverV4Router v2)
 npm run test:contracts
 
-# 2. Configure .env from .env.example and start the interactive Web Desk
+# 3. Copy .env.example -> .env and start the local full-stack desk (http://localhost:4030)
 npm start
-# Open http://localhost:4030
 
-# 3. Run the 12-check live end-to-end verification suite
+# 4. Run the full live end-to-end & red-team security verification suite
 npm run verify:e2e
 ```
 
-See [`PLAN.md`](PLAN.md), [`FEEDBACK.md`](FEEDBACK.md), and [`AI_DISCLOSURE.md`](AI_DISCLOSURE.md) for architecture provenance and disclosures.
+Licensed under [MIT](LICENSE). See [`PLAN.md`](PLAN.md), [`FEEDBACK.md`](FEEDBACK.md), [`DESIGN.md`](DESIGN.md), and [`AI_DISCLOSURE.md`](AI_DISCLOSURE.md).

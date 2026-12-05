@@ -7,43 +7,47 @@ import { ClauseCoverHook } from "../src/ClauseCoverHook.sol";
 contract ClauseCoverHookTest is Test {
     ClauseCoverHook public hook;
 
-    address public poolManager = makeAddr("poolManager");
+    address public poolManager = makeAddr("uniswapV4PoolManager");
+    address public owner = address(this);
     address public trader = makeAddr("trader");
 
-    uint256 internal labAKey = 0xA11CE;
-    uint256 internal labBKey = 0xB0B;
-    uint256 internal labCKey = 0xC412;
-    uint256 internal attackerKey = 0xBAD;
+    uint256 public labAPk = 0xA11CE;
+    uint256 public labBPk = 0xB0B;
+    uint256 public labCPk = 0xCAFE;
+    uint256 public attackerPk = 0xDEAD;
 
     address public labA;
     address public labB;
     address public labC;
 
-    bytes32 public constant CLAUSE_HASH = keccak256("ampleforth-dao-dissolution-dec-2026");
-
-    ClauseCoverHook.PoolKey public key;
+    ClauseCoverHook.PoolKey public poolKey;
     bytes32 public poolId;
+    bytes32 public constant CLAUSE_HASH = keccak256("AMPLEFORTH_GOVERNANCE_PROTECTION");
+    bytes32 public constant EVIDENCE_HASH = keccak256("verbatim-snapshot-proposal-closed-for-74pct");
 
     function setUp() public {
-        labA = vm.addr(labAKey);
-        labB = vm.addr(labBKey);
-        labC = vm.addr(labCKey);
+        labA = vm.addr(labAPk);
+        labB = vm.addr(labBPk);
+        labC = vm.addr(labCPk);
 
-        hook = new ClauseCoverHook(poolManager, address(this), [labA, labB, labC]);
-        key = ClauseCoverHook.PoolKey({
-            currency0: address(0x1000),
-            currency1: address(0x2000),
+        hook = new ClauseCoverHook(poolManager, owner, [labA, labB, labC]);
+
+        poolKey = ClauseCoverHook.PoolKey({
+            currency0: address(0x1111),
+            currency1: address(0x2222),
             fee: hook.DYNAMIC_FEE_FLAG(),
             tickSpacing: 60,
             hooks: address(hook)
         });
-        poolId = hook.computePoolId(key);
-        hook.bindPoolClause(poolId, CLAUSE_HASH, "policy-001.clausecover.eth");
+        poolId = hook.computePoolId(poolKey);
+        // Bind pool with toxicZeroForOne = true (selling token0 into pool pays surge fee; buying token0 stays 0.05%)
+        hook.bindPoolClause(poolId, CLAUSE_HASH, "clausecover.eth", true, 3600);
     }
 
     function _signAlert(
         uint256 pk,
-        ClauseCoverHook.RiskState state,
+        ClauseCoverHook.RiskState newState,
+        bytes32 clauseHash,
         bytes32 evidenceHash,
         uint64 hcsSeq,
         uint64 nonce,
@@ -53,8 +57,8 @@ contract ClauseCoverHookTest is Test {
             abi.encode(
                 hook.ALERT_TYPEHASH(),
                 poolId,
-                uint8(state),
-                CLAUSE_HASH,
+                uint8(newState),
+                clauseHash,
                 evidenceHash,
                 hcsSeq,
                 nonce,
@@ -66,84 +70,166 @@ contract ClauseCoverHookTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
-    function test_BeforeInitialize_EnforcesDynamicFeeAndPoolManager() public {
-        // Non-poolManager rejected
+    function test_BeforeInitialize_EnforcesExactDynamicFeeAndPoolManager() public {
         vm.expectRevert(ClauseCoverHook.OnlyPoolManager.selector);
-        hook.beforeInitialize(trader, key, 1 << 96);
+        hook.beforeInitialize(trader, poolKey, 0);
 
-        // Static fee pool rejected
-        ClauseCoverHook.PoolKey memory staticKey = key;
+        ClauseCoverHook.PoolKey memory staticKey = poolKey;
         staticKey.fee = 3000;
         vm.prank(poolManager);
         vm.expectRevert(ClauseCoverHook.MustUseDynamicFee.selector);
-        hook.beforeInitialize(trader, staticKey, 1 << 96);
+        hook.beforeInitialize(trader, staticKey, 0);
 
-        // Dynamic fee pool passes
+        // Non-exact bitmask (DYNAMIC_FEE_FLAG | 500) must also revert
+        ClauseCoverHook.PoolKey memory dirtyKey = poolKey;
+        dirtyKey.fee = hook.DYNAMIC_FEE_FLAG() | 500;
         vm.prank(poolManager);
-        bytes4 sel = hook.beforeInitialize(trader, key, 1 << 96);
+        vm.expectRevert(ClauseCoverHook.MustUseDynamicFee.selector);
+        hook.beforeInitialize(trader, dirtyKey, 0);
+
+        vm.prank(poolManager);
+        bytes4 sel = hook.beforeInitialize(trader, poolKey, 0);
         assertEq(sel, hook.beforeInitialize.selector);
     }
 
-    function test_BeforeSwap_SurgesFeeOn2Of3QuorumAndRejectsForgery() public {
-        ClauseCoverHook.SwapParams memory params = ClauseCoverHook.SwapParams({
+    function test_BindPoolClause_IsOneTimeImmutable() public {
+        vm.expectRevert(ClauseCoverHook.PoolAlreadyConfigured.selector);
+        hook.bindPoolClause(poolId, keccak256("TAMPERED_CLAUSE"), "evil.eth", false, 3600);
+    }
+
+    function test_DirectionalAsymmetricLvrProtection_ToxicSurgesWhileCounterFlowStaysCalm() public {
+        ClauseCoverHook.SwapParams memory toxicDump = ClauseCoverHook.SwapParams({
             zeroForOne: true,
             amountSpecified: -1e18,
             sqrtPriceLimitX96: 0
         });
+        ClauseCoverHook.SwapParams memory pegRestore = ClauseCoverHook.SwapParams({
+            zeroForOne: false,
+            amountSpecified: -1e18,
+            sqrtPriceLimitX96: 0
+        });
 
-        // 1. CALM state -> 0.05% (500 pips | OVERRIDE_FEE_FLAG)
+        // 1. CALM regime: both directions pay 0.05% (500 pips)
         vm.prank(poolManager);
-        (bytes4 sel, int256 delta, uint24 feeOverride) = hook.beforeSwap(trader, key, params, "");
+        (, , uint24 calmToxicFee) = hook.beforeSwap(trader, poolKey, toxicDump, "");
+        assertEq(calmToxicFee, 500 | hook.OVERRIDE_FEE_FLAG());
+
+        vm.prank(poolManager);
+        (, , uint24 calmRestoreFee) = hook.beforeSwap(trader, poolKey, pegRestore, "");
+        assertEq(calmRestoreFee, 500 | hook.OVERRIDE_FEE_FLAG());
+
+        // 2. 2-of-3 Quorum transitions to TRIGGERED
+        uint64 deadline = uint64(block.timestamp + 600);
+        bytes memory sigA = _signAlert(labAPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, 0, deadline);
+        bytes memory sigC = _signAlert(labCPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, 0, deadline);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, deadline, [sigA, sigC]);
+
+        // Toxic dump direction (zeroForOne == true) surges 30x to 1.50% (15000 pips)!
+        vm.prank(poolManager);
+        (, , uint24 surgeToxicFee) = hook.beforeSwap(trader, poolKey, toxicDump, "");
+        assertEq(surgeToxicFee, 15_000 | hook.OVERRIDE_FEE_FLAG());
+
+        // Peg-restoring counter-flow (zeroForOne == false) stays at 0.05% (500 pips) so arbs heal the pool!
+        vm.prank(poolManager);
+        (, , uint24 surgeRestoreFee) = hook.beforeSwap(trader, poolKey, pegRestore, "");
+        assertEq(surgeRestoreFee, 500 | hook.OVERRIDE_FEE_FLAG());
+    }
+
+    function test_AutomaticTtlDecayRestoresCalmWithoutGovernance() public {
+        uint64 deadline = uint64(block.timestamp + 600);
+        bytes memory sigA = _signAlert(labAPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, 0, deadline);
+        bytes memory sigB = _signAlert(labBPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, 0, deadline);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 7, deadline, [sigA, sigB]);
+
+        assertEq(uint8(hook.effectiveState(poolId)), uint8(ClauseCoverHook.RiskState.TRIGGERED));
+
+        // Warp past 3600s TTL -> pool automatically decays to CALM (0.05%) even if all labs vanish!
+        vm.warp(block.timestamp + 3601);
+        assertEq(uint8(hook.effectiveState(poolId)), uint8(ClauseCoverHook.RiskState.CALM));
+
+        ClauseCoverHook.SwapParams memory dump = ClauseCoverHook.SwapParams({
+            zeroForOne: true,
+            amountSpecified: -1e18,
+            sqrtPriceLimitX96: 0
+        });
+        vm.prank(poolManager);
+        (, , uint24 decayedFee) = hook.beforeSwap(trader, poolKey, dump, "");
+        assertEq(decayedFee, 500 | hook.OVERRIDE_FEE_FLAG());
+    }
+
+    function test_BeforeSwap_ZeroStorageWrites() public {
+        ClauseCoverHook.SwapParams memory sp = ClauseCoverHook.SwapParams({
+            zeroForOne: true,
+            amountSpecified: -1e18,
+            sqrtPriceLimitX96: 0
+        });
+        vm.record();
+        vm.prank(poolManager);
+        hook.beforeSwap(trader, poolKey, sp, "");
+        (, bytes32[] memory writes) = vm.accesses(address(hook));
+        assertEq(writes.length, 0, "beforeSwap hot path must perform ZERO SSTOREs");
+    }
+
+    function test_QuorumRejectsForgeryDuplicatesReplayExpiryMismatchAndNoOps() public {
+        uint64 deadline = uint64(block.timestamp + 600);
+
+        // 1. Duplicate signer (LabA + LabA) rejected
+        bytes memory sigA = _signAlert(labAPk, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, 0, deadline);
+        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, deadline, [sigA, sigA]);
+
+        // 2. Non-lab attacker signature rejected
+        bytes memory sigAttacker = _signAlert(attackerPk, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, 0, deadline);
+        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, deadline, [sigA, sigAttacker]);
+
+        // 3. Clause hash mismatch rejected
+        bytes memory sigB = _signAlert(labBPk, ClauseCoverHook.RiskState.ELEVATED, keccak256("WRONG"), EVIDENCE_HASH, 5, 0, deadline);
+        vm.expectRevert(ClauseCoverHook.ClauseHashMismatch.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.ELEVATED, keccak256("WRONG"), EVIDENCE_HASH, 5, deadline, [sigA, sigB]);
+
+        // 4. Expired deadline rejected
+        vm.expectRevert(ClauseCoverHook.AttestationExpired.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, uint64(block.timestamp - 1), [sigA, sigB]);
+
+        // 5. Unconfigured pool rejected
+        vm.expectRevert(ClauseCoverHook.PoolNotConfigured.selector);
+        hook.updatePoolRiskWithQuorum(keccak256("UNKNOWN_POOL"), ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 5, deadline, [sigA, sigB]);
+
+        // 6. No-op transition (CALM -> CALM) rejected
+        vm.expectRevert(ClauseCoverHook.StateUnchanged.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.CALM, CLAUSE_HASH, EVIDENCE_HASH, 5, deadline, [sigA, sigB]);
+
+        // 7. Valid transition CALM -> ELEVATED succeeds at hcsSequence = 10
+        bytes memory okA = _signAlert(labAPk, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 10, 0, deadline);
+        bytes memory okB = _signAlert(labBPk, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 10, 0, deadline);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.ELEVATED, CLAUSE_HASH, EVIDENCE_HASH, 10, deadline, [okA, okB]);
+
+        // 8. Replay same signatures (nonce=0) rejected
+        bytes memory okA2 = _signAlert(labAPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 11, 0, deadline);
+        bytes memory okB2 = _signAlert(labBPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 11, 0, deadline);
+        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 11, deadline, [okA2, okB2]);
+
+        // 9. Stale hcsSequence (9 < 10) rejected
+        bytes memory staleA = _signAlert(labAPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 9, 1, deadline);
+        bytes memory staleB = _signAlert(labBPk, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 9, 1, deadline);
+        vm.expectRevert(ClauseCoverHook.StaleHcsSequence.selector);
+        hook.updatePoolRiskWithQuorum(poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, EVIDENCE_HASH, 9, deadline, [staleA, staleB]);
+    }
+
+    function testFuzz_BeforeSwap_AlwaysSetsOverrideFlagAndValidBounds(bool zeroForOne, int256 amountSpecified) public {
+        ClauseCoverHook.SwapParams memory sp = ClauseCoverHook.SwapParams({
+            zeroForOne: zeroForOne,
+            amountSpecified: amountSpecified,
+            sqrtPriceLimitX96: 0
+        });
+        vm.prank(poolManager);
+        (bytes4 sel, int256 delta, uint24 feeOut) = hook.beforeSwap(trader, poolKey, sp, "");
         assertEq(sel, hook.beforeSwap.selector);
         assertEq(delta, 0);
-        assertEq(feeOverride, 500 | hook.OVERRIDE_FEE_FLAG());
-
-        // 2. Attacker + 1 lab signature MUST revert
-        bytes32 evHash = keccak256("snapshot-proposal-82pct-for");
-        uint64 deadline = uint64(block.timestamp + 600);
-        bytes[2] memory forged = [
-            _signAlert(labAKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline),
-            _signAlert(attackerKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline)
-        ];
-        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
-        hook.updatePoolRiskWithQuorum(
-            poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, evHash, 77, deadline, forged
-        );
-
-        // 3. Duplicate signature from same lab MUST revert
-        bytes[2] memory dup = [
-            _signAlert(labAKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline),
-            _signAlert(labAKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline)
-        ];
-        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
-        hook.updatePoolRiskWithQuorum(
-            poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, evHash, 77, deadline, dup
-        );
-
-        // 4. Legitimate 2-of-3 quorum (Lab A + Lab C) surges fee to 1.50% (15000 pips)
-        bytes[2] memory valid = [
-            _signAlert(labAKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline),
-            _signAlert(labCKey, ClauseCoverHook.RiskState.TRIGGERED, evHash, 77, 0, deadline)
-        ];
-        hook.updatePoolRiskWithQuorum(
-            poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, evHash, 77, deadline, valid
-        );
-
-        vm.prank(poolManager);
-        (, , uint24 surgeFee) = hook.beforeSwap(trader, key, params, "");
-        assertEq(surgeFee, 15_000 | hook.OVERRIDE_FEE_FLAG());
-
-        // 5. Replay with old nonce MUST revert
-        vm.expectRevert(ClauseCoverHook.InvalidQuorumSignatures.selector);
-        hook.updatePoolRiskWithQuorum(
-            poolId, ClauseCoverHook.RiskState.TRIGGERED, CLAUSE_HASH, evHash, 77, deadline, valid
-        );
-
-        // 6. Stats metered accurately
-        ClauseCoverHook.PoolShield memory shield = hook.getPoolShield(poolId);
-        assertEq(shield.swapsGuarded, 2);
-        assertEq(shield.surgeSwapsProtected, 1);
-        assertEq(shield.lastHcsSequence, 77);
-        assertEq(shield.nonce, 1);
+        assertTrue((feeOut & hook.OVERRIDE_FEE_FLAG()) != 0);
+        uint24 rawPips = feeOut & ~hook.OVERRIDE_FEE_FLAG();
+        assertTrue(rawPips == 500 || rawPips == 3_000 || rawPips == 15_000);
     }
 }

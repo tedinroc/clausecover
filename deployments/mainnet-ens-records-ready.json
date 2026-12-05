@@ -1,20 +1,23 @@
 {
-  "fullName": "clausecover.eth",
-  "registrar": "0x253553366Da8546fC250F225fe3d25d0C782303b",
-  "resolver": "0x231b0Ee14048e9dCcD1d247744d114a4EB5E8E63",
+  "ensName": "clausecover.eth",
+  "generatedAt": "2026-12-05T03:59:30.001Z",
+  "appUrl": "https://clausecover.pages.dev",
   "records": {
-    "url": "https://clausecover.vercel.app",
-    "description": "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 LP Shield)",
+    "url": "https://clausecover.pages.dev",
+    "description": "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
     "policy.flagship.id": "3",
-    "policy.flagship.clause": "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes with FOR > 50% of voting power before policy expiry.",
-    "policy.flagship.hash": "0x62116e66d6352be2faabb600419d66dd3d8c609916a041a302d270846c4ac389",
+    "policy.flagship.clause": "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry.",
+    "policy.flagship.hash": "0xbefdcc16add9532010f8dd63bb8cbb9726d04007b3e153e3ddc83701d83b751f",
     "policy.flagship.sources": "hub.snapshot.org,snapshot.box,snapshot.org",
     "policy.vault.hedera": "0.0.11732331",
     "policy.hcs.topic": "0.0.11732235",
-    "policy.hook.sepolia": "0x100296557f2531Ef1b49bE75755C367326D56080",
+    "policy.hook.sepolia": "0x36B21ad1393A75F19A4894830DAA0366014F2080",
     "tribunal.quorum": "2-of-3",
-    "tribunal.labs": "[{\"lab\":\"Anthropic claude-haiku-5-5\",\"address\":\"0x9838bB4A0470C8697F788A75E8af5c3C1b30330B\",\"hedera\":\"0.0.11732224\"},{\"lab\":\"OpenAI gpt-5.6-luna\",\"address\":\"0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23\",\"hedera\":\"0.0.11732225\"},{\"lab\":\"DeepSeek deepseek-v4.1-flash\",\"address\":\"0x355afb488cea771aF7C16c2a009F0F49460f0588\",\"hedera\":\"0.0.11732228\"}]",
-    "agent-context": "Two-sided parametric DeFi underwriting & 2-of-3 frontier-lab claims settlement protocol. Read policy.flagship.clause & policy.flagship.hash before quoting or signing.",
-    "agent-endpoint[mcp]": "https://clausecover.vercel.app/api/rfq"
+    "tribunal.labs": "[\"0x9838bB4A0470C8697F788A75E8af5c3C1b30330B\",\"0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23\",\"0x355afb488cea771aF7C16c2a009F0F49460f0588\"]",
+    "agent-context": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
+    "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/rfq",
+    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][267]": "1",
+    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][268]": "1",
+    "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][269]": "1"
   }
 }

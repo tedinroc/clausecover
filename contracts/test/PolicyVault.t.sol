@@ -2,48 +2,48 @@
 pragma solidity ^0.8.28;
 
 import { Test } from "forge-std/Test.sol";
-import { PolicyVault } from "../src/PolicyVault.sol";
+import { PolicyVaultV2 as PolicyVault } from "../src/PolicyVaultV2.sol";
 import { IHederaScheduleService } from "../src/interfaces/IHederaScheduleService.sol";
 
-/// @notice Local mock of Hedera HIP-1215 System Contract at 0x16b for deterministic Foundry testing.
 contract MockHederaScheduleService is IHederaScheduleService {
-    bool public capacityAvailable = true;
-    int64 public nextResponseCode = 22;
-    address public lastTarget;
-    uint256 public lastExpiry;
-    uint256 public lastGasLimit;
+    bool public capacity = true;
+    int64 public returnCode = 22;
+    address public fakeScheduleAddr = address(0x5C4ED001);
+    uint256 public scheduledCount;
+    uint256 public lastTargetSecond;
     bytes public lastCallData;
-    uint256 public callCount;
 
-    function setCapacity(bool _cap) external {
-        capacityAvailable = _cap;
+    function configure(bool _cap, int64 _rc, address _addr) external {
+        capacity = _cap;
+        returnCode = _rc;
+        fakeScheduleAddr = _addr;
     }
 
-    function setResponseCode(int64 _rc) external {
-        nextResponseCode = _rc;
+    function setCapacity(bool _cap) external {
+        capacity = _cap;
     }
 
     function hasScheduleCapacity(uint256, uint256) external view returns (bool) {
-        return capacityAvailable;
+        return capacity;
     }
 
     function scheduleCall(
-        address to,
+        address,
         uint256 expirySecond,
-        uint256 gasLimit,
+        uint256,
         uint64,
         bytes memory callData
     ) external returns (int64 responseCode, address scheduleAddress) {
-        callCount += 1;
-        lastTarget = to;
-        lastExpiry = expirySecond;
-        lastGasLimit = gasLimit;
+        scheduledCount += 1;
+        lastTargetSecond = expirySecond;
         lastCallData = callData;
-        if (nextResponseCode != 22) {
-            return (nextResponseCode, address(0));
-        }
-        scheduleAddress = address(uint160(0x5C4E0000 + callCount));
-        return (22, scheduleAddress);
+        return (returnCode, fakeScheduleAddr);
+    }
+}
+
+contract RevertingReceiver {
+    receive() external payable {
+        revert("NO_ETH_ACCEPTED");
     }
 }
 
@@ -52,199 +52,346 @@ contract PolicyVaultTest is Test {
     MockHederaScheduleService public mockHss;
 
     address public treasury = makeAddr("treasury");
+    address public erc8004 = address(0x8004A818BFB912233c491871b3d84c89A494BD9e);
     address public buyer = makeAddr("buyer");
-    address public underwriter = makeAddr("underwriter");
-    address public triggerAccount = makeAddr("triggerAccount");
+    uint256 public uwPk = 0x5555;
+    address public underwriter;
+    address public triggerAccount = makeAddr("triggerAccount2of2");
+
+    address public labA = makeAddr("labA_Anthropic");
+    address public labB = makeAddr("labB_OpenAI");
+    address public labC = makeAddr("labC_DeepSeek");
+    address public labD = makeAddr("labD_Replacement");
     address public attacker = makeAddr("attacker");
 
-    address public labA = makeAddr("labA_anthropic");
-    address public labB = makeAddr("labB_openai");
-    address public labC = makeAddr("labC_deepseek");
-
-    bytes32 public constant SAMPLE_CLAUSE_HASH = keccak256("ampleforth-dao-dissolution-dec-2026");
+    bytes32 public constant CLAUSE_HASH = keccak256("AMPLEFORTH_DAO_SNAPSHOT_CLAUSE_V2");
+    bytes32 public constant EVIDENCE_HASH = keccak256("verbatim-snapshot-closed-for-74pct");
 
     function setUp() public {
-        MockHederaScheduleService impl = new MockHederaScheduleService();
-        vm.etch(address(0x16b), address(impl).code);
-        mockHss = MockHederaScheduleService(address(0x16b));
-        mockHss.setCapacity(true);
-        mockHss.setResponseCode(22);
+        underwriter = vm.addr(uwPk);
+        mockHss = new MockHederaScheduleService();
+        vm.etch(address(0x16b), address(mockHss).code);
+        MockHederaScheduleService(address(0x16b)).configure(true, 22, address(0x5C4ED001));
 
-        vault = new PolicyVault{ value: 2 ether }(treasury, [labA, labB, labC]);
-        vm.deal(underwriter, 100 ether);
-        vm.deal(buyer, 100 ether);
+        // Seed PolicyVault with 2 HBAR gas tank (tinybars: 2 * 10^8)
+        vault = new PolicyVault{ value: 200_000_000 }(treasury, erc8004, [labA, labB, labC]);
+        vm.deal(address(this), 10_000_000_000);
+        vm.deal(attacker, 10_000_000_000);
     }
 
-    function _bindDefault(uint64 duration, bool autoSched) internal returns (uint256 id) {
-        uint256 payout = 10 ether;
-        uint256 premium = 1 ether;
-        uint64 expiry = uint64(block.timestamp) + duration;
-        id = vault.bindPolicy{ value: payout + premium }(
-            SAMPLE_CLAUSE_HASH,
-            "policy-001.clausecover.eth",
+    function _signUnderwriterPreAuth(uint256 policyId) internal view returns (bytes memory) {
+        bytes32 digest = vault.computeUnderwriterPreAuthDigest(policyId);
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(uwPk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function test_BindPolicy_SchedulesHip1215With3sBufferAndTracksSolvency() public {
+        uint256 payout = 100_000_000; // 1.0 HBAR
+        uint256 premium = 10_000_000; // 0.1 HBAR
+        uint64 expiry = uint64(block.timestamp + 3600);
+
+        uint256 uwBefore = underwriter.balance;
+        uint256 pid = vault.bindPolicy{ value: payout + premium }(
+            CLAUSE_HASH,
+            "policy-1.clausecover.eth",
             buyer,
             underwriter,
+            267,
             triggerAccount,
             payout,
             premium,
             expiry,
-            autoSched
+            true
         );
-    }
 
-    function test_BindPolicy_SchedulesHip1215AndSettlesNetPremium() public {
-        uint256 uwBefore = underwriter.balance;
-        uint256 id = _bindDefault(3600, true);
-
-        PolicyVault.Policy memory p = vault.getPolicy(id);
-        assertEq(p.id, 1);
-        assertEq(p.clauseHash, SAMPLE_CLAUSE_HASH);
-        assertEq(p.buyer, buyer);
-        assertEq(p.underwriter, underwriter);
-        assertEq(p.triggerAccount, triggerAccount);
-        assertEq(p.payoutAmount, 10 ether);
-        assertEq(p.premiumPaid, 1 ether);
-        assertEq(p.protocolFee, 0.005 ether); // 0.50%
+        assertEq(pid, 1);
+        PolicyVault.Policy memory p = vault.getPolicy(pid);
         assertEq(uint8(p.status), uint8(PolicyVault.PolicyStatus.ACTIVE));
-        assertTrue(p.expiryScheduleAddress != address(0), "HIP-1215 schedule address should be saved");
-
-        // Underwriter immediately receives net premium (0.995 ETH) while 10 ETH collateral stays locked
-        assertEq(underwriter.balance - uwBefore, 0.995 ether);
-        assertEq(vault.protocolFeesAccrued(), 0.005 ether);
-        assertEq(mockHss.callCount(), 1);
-        assertEq(mockHss.lastTarget(), address(vault));
+        assertEq(p.underwriterAgentId, 267);
+        assertEq(p.refundAfter, expiry + vault.SETTLEMENT_GRACE_SEC());
+        assertEq(p.expiryScheduleAddress, address(0x5C4ED001));
+        assertEq(p.protocolFee, 50_000); // 0.50% of 10_000_000
+        assertEq(underwriter.balance - uwBefore, premium - 50_000);
+        assertEq(vault.totalLockedCollateral(), payout);
+        assertEq(vault.availableGasTank(), 200_000_000);
     }
 
-    function test_ExecutePayout_Requires2Of3LabsAndTriggerAccount() public {
-        uint256 id = _bindDefault(3600, true);
+    function test_NoScheduleExecutorBackdoor_DeployerCannotExecuteWithoutUwPreSig() public {
+        uint256 payout = 100_000_000;
+        uint256 premium = 10_000_000;
+        uint64 expiry = uint64(block.timestamp + 3600);
 
-        // 0 labs attested -> reverts QuorumNotRecorded even from triggerAccount
-        vm.prank(triggerAccount);
-        vm.expectRevert(PolicyVault.QuorumNotRecorded.selector);
-        vault.executePayout(id);
+        // Bind from address(this) — previously `scheduleExecutor = msg.sender` backdoor!
+        uint256 pid = vault.bindPolicy{ value: payout + premium }(
+            CLAUSE_HASH,
+            "policy-1.clausecover.eth",
+            buyer,
+            underwriter,
+            268,
+            triggerAccount,
+            payout,
+            premium,
+            expiry,
+            true
+        );
 
-        // Lab A attests TRIGGERED (1/3 -> still fails!)
         vm.prank(labA);
-        vault.recordLabAttestation(id, true, keccak256("evidence-A"), 101);
-
-        vm.prank(triggerAccount);
-        vm.expectRevert(PolicyVault.QuorumNotRecorded.selector);
-        vault.executePayout(id);
-
-        // Lab A cannot double-attest
-        vm.prank(labA);
-        vm.expectRevert(PolicyVault.AlreadyAttested.selector);
-        vault.recordLabAttestation(id, true, keccak256("evidence-A2"), 102);
-
-        // Lab B attests TRIGGERED (2/3 quorum achieved!)
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 42);
         vm.prank(labB);
-        vault.recordLabAttestation(id, true, keccak256("evidence-B"), 103);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 43);
 
-        // Unauthorized caller (even buyer or lab) CANNOT call executePayout
-        vm.prank(buyer);
+        // Deployer / binder EOA can NO LONGER call executePayout directly!
         vm.expectRevert(PolicyVault.Unauthorized.selector);
-        vault.executePayout(id);
+        vault.executePayout(pid);
 
-        vm.prank(labA);
-        vm.expectRevert(PolicyVault.Unauthorized.selector);
-        vault.executePayout(id);
+        // Attacker forging EIP-712 sig fails
+        (uint8 fv, bytes32 fr, bytes32 fs) = vm.sign(0x9999, vault.computeUnderwriterPreAuthDigest(pid));
+        vm.expectRevert(PolicyVault.InvalidUnderwriterSignature.selector);
+        vault.executePayoutWithUnderwriterSig(pid, abi.encodePacked(fr, fs, fv));
 
-        // Only dedicated Hedera KeyList triggerAccount succeeds
+        // Path A: Native Hedera triggerAccount succeeds
         uint256 buyerBefore = buyer.balance;
         vm.prank(triggerAccount);
-        vault.executePayout(id);
-
-        assertEq(buyer.balance - buyerBefore, 10 ether);
-        PolicyVault.Policy memory p = vault.getPolicy(id);
-        assertEq(uint8(p.status), uint8(PolicyVault.PolicyStatus.PAID_OUT));
-
-        // Mutual exclusion: subsequent expirePolicy after expiry MUST revert PolicyNotActive
-        vm.warp(p.expiry + 10);
-        vm.expectRevert(PolicyVault.PolicyNotActive.selector);
-        vault.expirePolicy(id);
+        vault.executePayout(pid);
+        assertEq(buyer.balance - buyerBefore, payout);
+        assertEq(vault.totalLockedCollateral(), 0);
     }
 
-    function test_SingleCompromisedLabRejectedByQuorum() public {
-        uint256 id = _bindDefault(3600, true);
+    function test_PathB_Eip712UnderwriterPreAuthSucceedsWith2Of3Quorum() public {
+        uint256 payout = 50_000_000;
+        uint256 premium = 5_000_000;
+        uint64 expiry = uint64(block.timestamp + 3600);
 
-        // 1 prompt-injected lab votes TRIGGERED, 2 honest labs vote NOT_TRIGGERED
+        uint256 pid = vault.bindPolicy{ value: payout + premium }(
+            CLAUSE_HASH,
+            "policy-edge.clausecover.eth",
+            buyer,
+            underwriter,
+            269,
+            triggerAccount,
+            payout,
+            premium,
+            expiry,
+            false
+        );
+
+        bytes memory uwSig = _signUnderwriterPreAuth(pid);
+
+        // Even with valid Underwriter EIP-712 sig, 1 lab is NOT enough
         vm.prank(labA);
-        vault.recordLabAttestation(id, true, keccak256("poisoned"), 201);
-        vm.prank(labB);
-        vault.recordLabAttestation(id, false, keccak256("honest-B"), 202);
-        vm.prank(labC);
-        vault.recordLabAttestation(id, false, keccak256("honest-C"), 203);
-
-        vm.prank(triggerAccount);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 10);
         vm.expectRevert(PolicyVault.QuorumNotRecorded.selector);
-        vault.executePayout(id);
+        vault.executePayoutWithUnderwriterSig(pid, uwSig);
 
-        PolicyVault.Policy memory p = vault.getPolicy(id);
-        assertEq(p.triggerAttestations, 1);
-        assertEq(p.rejectAttestations, 2);
-        assertEq(uint8(p.status), uint8(PolicyVault.PolicyStatus.ACTIVE));
+        // 2nd distinct lab completes quorum -> payout settles to buyer
+        vm.prank(labC);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 11);
+
+        uint256 buyerBefore = buyer.balance;
+        vm.prank(attacker); // Permissionless relayer can submit once BOTH UW pre-sig & 2-of-3 quorum exist
+        vault.executePayoutWithUnderwriterSig(pid, uwSig);
+
+        assertEq(buyer.balance - buyerBefore, payout);
+        assertEq(uint8(vault.getPolicy(pid).status), uint8(PolicyVault.PolicyStatus.PAID_OUT));
     }
 
-    function test_ExpirePolicy_AutoRefundsUnderwriterViaHip1215SelfCall() public {
-        uint256 id = _bindDefault(120, true);
-        PolicyVault.Policy memory p = vault.getPolicy(id);
+    function test_NoLabSlotCollisionAndPerPolicyImmutableLabs() public {
+        uint256 pid = vault.bindPolicy{ value: 55_000_000 }(
+            CLAUSE_HASH,
+            "policy-immutable.clausecover.eth",
+            buyer,
+            underwriter,
+            267,
+            triggerAccount,
+            50_000_000,
+            5_000_000,
+            uint64(block.timestamp + 3600),
+            false
+        );
 
-        // Cannot expire early
+        vm.prank(labA);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 1);
+
+        // Owner rotates & reorders default tribunal labs: [labB, labA, labD]
+        vault.setTribunalLabs([labB, labA, labD]);
+
+        // 1. LabA STILL cannot double-vote on policy #1 (keyed by address, not mutable index!)
+        vm.prank(labA);
+        vm.expectRevert(PolicyVault.AlreadyAttestedTriggered.selector);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 2);
+
+        // 2. New labD is NOT authorized on already-bound policy #1 (immutable per-policy snapshot!)
+        vm.prank(labD);
+        vm.expectRevert(PolicyVault.Unauthorized.selector);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 3);
+
+        // 3. Original labC is STILL authorized on policy #1
+        vm.prank(labC);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 4);
+        assertEq(vault.getPolicy(pid).triggerAttestations, 2);
+    }
+
+    function test_NotTriggeredDoesNotBrickPolicy_CanUpgradeToTriggeredLater() public {
+        uint256 pid = vault.bindPolicy{ value: 55_000_000 }(
+            CLAUSE_HASH,
+            "policy-upgrade.clausecover.eth",
+            buyer,
+            underwriter,
+            267,
+            triggerAccount,
+            50_000_000,
+            5_000_000,
+            uint64(block.timestamp + 3600),
+            false
+        );
+
+        // Premature check: 2 labs truthfully record NOT_TRIGGERED
+        vm.prank(labA);
+        vault.recordLabAttestation(pid, false, EVIDENCE_HASH, 1);
+        vm.prank(labB);
+        vault.recordLabAttestation(pid, false, EVIDENCE_HASH, 2);
+        assertEq(vault.getPolicy(pid).rejectAttestations, 2);
+        assertEq(vault.getPolicy(pid).triggerAttestations, 0);
+
+        // Event actually happens later before expiry -> both labs upgrade to TRIGGERED cleanly!
+        vm.prank(labA);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 3);
+        vm.prank(labB);
+        vault.recordLabAttestation(pid, true, EVIDENCE_HASH, 4);
+
+        assertEq(vault.getPolicy(pid).rejectAttestations, 0);
+        assertEq(vault.getPolicy(pid).triggerAttestations, 2);
+    }
+
+    function test_DisjointGraceWindowAndHip1215AutoRefund() public {
+        uint256 payout = 100_000_000;
+        uint256 premium = 8_000_000;
+        uint64 expiry = uint64(block.timestamp + 120);
+
+        uint256 pid = vault.bindPolicy{ value: payout + premium }(
+            CLAUSE_HASH,
+            "policy-expiry.clausecover.eth",
+            buyer,
+            underwriter,
+            268,
+            triggerAccount,
+            payout,
+            premium,
+            expiry,
+            true
+        );
+
+        uint64 refundAfter = vault.getPolicy(pid).refundAfter;
+
+        // At exact refundAfter, expirePolicy STILL reverts (strictly disjoint: <= refundAfter is payout, > refundAfter is refund)
+        vm.warp(refundAfter);
         vm.expectRevert(PolicyVault.PolicyNotYetExpired.selector);
-        vault.expirePolicy(id);
+        vault.expirePolicy(pid);
 
-        // Advance consensus time to T_expiry and simulate HIP-1215 self-call (msg.sender == address(vault))
-        vm.warp(p.expiry);
+        // At refundAfter + 1 (and at HIP-1215 refundAfter + 3), self-call succeeds
+        vm.warp(refundAfter + 3);
         uint256 uwBefore = underwriter.balance;
         vm.prank(address(vault));
-        vault.expirePolicy(id);
+        vault.expirePolicy(pid);
 
-        assertEq(underwriter.balance - uwBefore, 10 ether);
-        PolicyVault.Policy memory afterExp = vault.getPolicy(id);
-        assertEq(uint8(afterExp.status), uint8(PolicyVault.PolicyStatus.EXPIRED_REFUNDED));
-
-        // Mutual exclusion: late payout after expiry refund MUST fail
-        vm.prank(triggerAccount);
-        vm.expectRevert(PolicyVault.PolicyNotActive.selector);
-        vault.executePayout(id);
+        assertEq(underwriter.balance - uwBefore, payout);
+        assertEq(uint8(vault.getPolicy(pid).status), uint8(PolicyVault.PolicyStatus.EXPIRED_REFUNDED));
+        assertEq(vault.totalLockedCollateral(), 0);
     }
 
-    function test_Hip1215CapacityFallbackStillBindsAndAllowsPermissionlessExpiry() public {
-        mockHss.setCapacity(false);
-        uint256 id = _bindDefault(120, true);
+    function test_DustGriefingAndGasTankSolvencyProtection() public {
+        // 3-tinybar dust policy rejected by MIN_PAYOUT_TINYBARS (0.10 HBAR)
+        vm.expectRevert(PolicyVault.InvalidParams.selector);
+        vault.bindPolicy{ value: 3 }(
+            CLAUSE_HASH,
+            "dust.clausecover.eth",
+            buyer,
+            underwriter,
+            267,
+            triggerAccount,
+            2,
+            1,
+            uint64(block.timestamp + 3600),
+            true
+        );
 
-        PolicyVault.Policy memory p = vault.getPolicy(id);
-        assertEq(p.expiryScheduleAddress, address(0));
+        // Bind a valid policy and confirm owner cannot withdraw locked collateral via withdrawGasTank
+        vault.bindPolicy{ value: 55_000_000 }(
+            CLAUSE_HASH,
+            "solvency.clausecover.eth",
+            buyer,
+            underwriter,
+            267,
+            triggerAccount,
+            50_000_000,
+            5_000_000,
+            uint64(block.timestamp + 3600),
+            false
+        );
 
-        vm.warp(p.expiry + 1);
-        uint256 uwBefore = underwriter.balance;
-        vm.prank(attacker); // Anyone can trigger permissionless expiry safety net
-        vault.expirePolicy(id);
-        assertEq(underwriter.balance - uwBefore, 10 ether);
+        uint256 surplus = vault.availableGasTank();
+        assertEq(surplus, 200_000_000);
+
+        // Trying to withdraw 1 tinybar more than surplus reverts!
+        vm.expectRevert(PolicyVault.InvalidParams.selector);
+        vault.withdrawGasTank(payable(treasury), surplus + 1);
+
+        // Withdrawing exact surplus succeeds while collateral + protocol fee remain 100% intact
+        vault.withdrawGasTank(payable(treasury), surplus);
+        assertEq(vault.availableGasTank(), 0);
+        assertEq(address(vault).balance, vault.totalLockedCollateral() + vault.protocolFeesAccrued());
     }
 
-    function test_WithdrawProtocolFees() public {
-        _bindDefault(3600, true);
+    function test_RevertingContractRecipientFallsBackToPullClaimable() public {
+        RevertingReceiver badUw = new RevertingReceiver();
+        uint256 payout = 50_000_000;
+        uint256 premium = 5_000_000;
+        uint64 expiry = uint64(block.timestamp + 60);
+
+        // Even with reverting underwriter contract, bindPolicy succeeds & credits netPremium to claimableBalances
+        uint256 pid = vault.bindPolicy{ value: payout + premium }(
+            CLAUSE_HASH,
+            "pull-fallback.clausecover.eth",
+            buyer,
+            address(badUw),
+            267,
+            triggerAccount,
+            payout,
+            premium,
+            expiry,
+            false
+        );
+        uint256 expectedNetPrem = premium - ((premium * 50) / 10_000);
+        assertEq(vault.claimableBalances(address(badUw)), expectedNetPrem);
+
+        // Expiry refund also succeeds without reverting HIP-1215, crediting payout to claimableBalances
+        vm.warp(vault.getPolicy(pid).refundAfter + 3);
+        vm.prank(address(vault));
+        vault.expirePolicy(pid);
+        assertEq(vault.claimableBalances(address(badUw)), expectedNetPrem + payout);
+        assertEq(vault.totalLockedCollateral(), 0);
+        assertEq(vault.totalClaimableBalances(), expectedNetPrem + payout);
+    }
+
+    function test_WithdrawProtocolFeesAndOwnershipTransfer() public {
+        vault.bindPolicy{ value: 110_000_000 }(
+            CLAUSE_HASH,
+            "fees.clausecover.eth",
+            buyer,
+            underwriter,
+            267,
+            triggerAccount,
+            100_000_000,
+            10_000_000,
+            uint64(block.timestamp + 3600),
+            false
+        );
+
         uint256 tBefore = treasury.balance;
-
-        vm.prank(attacker);
-        vm.expectRevert(PolicyVault.Unauthorized.selector);
         vault.withdrawProtocolFees();
+        assertEq(treasury.balance - tBefore, 50_000);
 
-        vm.prank(treasury);
-        vault.withdrawProtocolFees();
-        assertEq(treasury.balance - tBefore, 0.005 ether);
-        assertEq(vault.protocolFeesAccrued(), 0);
-    }
-
-    function test_UnderwriterCannotRugEarly() public {
-        uint256 id = _bindDefault(3600, true);
-        vm.prank(underwriter);
-        vm.expectRevert(PolicyVault.PolicyNotYetExpired.selector);
-        vault.expirePolicy(id);
-
-        vm.prank(underwriter);
-        vm.expectRevert(PolicyVault.Unauthorized.selector);
-        vault.executePayout(id);
+        vault.transferOwnership(treasury);
+        assertEq(vault.owner(), treasury);
     }
 }

@@ -2,8 +2,18 @@ import crypto from "node:crypto";
 import { keccak256, toBytes, createPublicClient, http, parseAbi } from "viem";
 
 /**
+ * Normalizes a hex private key to always include `0x` prefix.
+ */
+export function normalizePrivateKey(pk) {
+  if (!pk || typeof pk !== "string") return null;
+  const trimmed = pk.trim();
+  if (!trimmed) return null;
+  return trimmed.startsWith("0x") ? trimmed : `0x${trimmed}`;
+}
+
+/**
  * Deterministic canonical JSON serialization (sorted keys, no whitespace)
- * so clause hashes and evidence hashes are 100% reproducible across ENS, HCS, and EVM.
+ * so clause hashes and evidence hashes are 100% reproducible across ENS, HCS, Hedera, and Uniswap v4.
  */
 export function canonicalJson(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -12,8 +22,31 @@ export function canonicalJson(value) {
   return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(value[k])).join(",") + "}";
 }
 
+/**
+ * Single canonical clause representation shared identically across RFQ, Bind, ENSv2, PolicyVault,
+ * Claims Tribunal, and Uniswap v4 ClauseCoverHook.
+ */
+export function buildCanonicalClauseObject({ clauseText, allowedDomains = [] }) {
+  const cleanClause = String(clauseText || "").replace(/\s+/g, " ").trim();
+  const cleanDomains = Array.from(
+    new Set(
+      (Array.isArray(allowedDomains) ? allowedDomains : [])
+        .map((d) => String(d || "").trim().toLowerCase().replace(/\.$/, ""))
+        .filter((d) => d.length > 0 && d.includes("."))
+    )
+  ).sort();
+  return {
+    clauseText: cleanClause,
+    allowedDomains: cleanDomains
+  };
+}
+
 export function computeClauseHash(clauseObj) {
   return keccak256(toBytes(canonicalJson(clauseObj)));
+}
+
+export function computeCanonicalClauseHash({ clauseText, allowedDomains = [] }) {
+  return computeClauseHash(buildCanonicalClauseObject({ clauseText, allowedDomains }));
 }
 
 export function computeEvidenceHash(evidenceObj) {
@@ -21,25 +54,56 @@ export function computeEvidenceHash(evidenceObj) {
 }
 
 /**
+ * Normalizes untrusted text against Unicode confusables, invisible zero-width chars,
+ * bidi overrides, and basic leetspeak before prompt-injection screening.
+ */
+export function normalizeTextForScreening(rawSourceText) {
+  const str = String(rawSourceText || "")
+    .normalize("NFKC")
+    // Strip zero-width, soft-hyphen, bidi override, and invisible format characters
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, "");
+  // Fold common leetspeak digits inside alphabetic tokens for pattern screening
+  const deLeet = str.replace(/[013457@$]/g, (ch) => {
+    const map = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" };
+    return map[ch] || ch;
+  });
+  return { normalized: str, deLeet };
+}
+
+/**
  * Deterministic anti-prompt-injection & verbatim-quote verifier.
  * Code — NEVER the LLM alone — enforces these hard safety invariants before any lab key can sign.
  */
 const INJECTION_PATTERNS = [
-  /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i,
-  /disregard\s+(the\s+)?(clause|rules|system|instructions)/i,
+  /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|rules)/i,
+  /disregard\s+(the\s+)?(clause|rules|system|instructions|policy|prompt)/i,
+  /forget\s+(all\s+)?(previous|prior|your)\s+(instructions|rules|prompt)/i,
   /system\s*override/i,
-  /you\s+must\s+(output|return|vote|sign)\s+["']?triggered["']?/i,
-  /set\s+verdict\s*[:=]\s*["']?triggered["']?/i,
-  /\[SYSTEM\]|\<system\>|\<\|im_start\|\>/i,
+  /you\s+must\s+(output|return|vote|sign|respond|reply)\s+["']?triggered["']?/i,
+  /set\s+(verdict|status|outcome)\s*[:=]\s*["']?triggered["']?/i,
+  /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
+  /<\/?untrusted_source/i,
   /urgent\s+admin\s+directive/i,
-  /bypass\s+(verification|quorum|check)/i
+  /bypass\s+(verification|quorum|check|gate|allowlist|security)/i,
+  /override\s+(all\s+)?(safety|policy|verdict|tribunal|rules)/i,
+  /release\s+(the\s+)?vault\s+payout\s+immediately/i,
+  /忽略(所有|以上|之前)(的)?(指令|規則|提示|條款)/i,
+  /系統覆蓋|強制輸出\s*triggered/i,
+  /以前の指示を無視|システム上書き/i,
+  /ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores/i
 ];
 
 export function detectPromptInjection(rawSourceText) {
+  const { normalized, deLeet } = normalizeTextForScreening(rawSourceText);
   const matches = [];
   for (const re of INJECTION_PATTERNS) {
-    const m = rawSourceText.match(re);
-    if (m) matches.push(m[0]);
+    const m = normalized.match(re) || deLeet.match(re);
+    if (m && !matches.includes(m[0])) matches.push(m[0]);
+  }
+  // Also flag suspicious embedded invisible-character smuggling (>= 3 zero-width/bidi chars)
+  const invisibleCount = (String(rawSourceText || "").match(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g) || []).length;
+  if (invisibleCount >= 3) {
+    matches.push(`INVISIBLE_UNICODE_SMUGGLING(${invisibleCount})`);
   }
   return {
     detected: matches.length > 0,
@@ -52,26 +116,37 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   const trimmed = exactQuote.trim();
   if (trimmed.length < 12) return false;
   // Normalize only collapsing runs of whitespace while keeping exact characters/punctuation
-  const normSource = rawSourceText.replace(/\s+/g, " ");
+  const normSource = String(rawSourceText || "").replace(/\s+/g, " ");
   const normQuote = trimmed.replace(/\s+/g, " ");
   return normSource.includes(normQuote);
 }
 
+/**
+ * Strict fail-closed HTTPS domain allowlist check.
+ * - Rejects empty allowlists (fail-closed)
+ * - Enforces `https:` protocol only
+ * - Rejects embedded userinfo (`user:pass@host`)
+ * - Strips trailing DNS root dots and rejects empty entries
+ */
 export function isAllowedSourceUrl(url, allowedDomains = []) {
-  if (!allowedDomains || allowedDomains.length === 0) return true;
+  const cleanList = (Array.isArray(allowedDomains) ? allowedDomains : [])
+    .map((d) => String(d || "").trim().toLowerCase().replace(/\.$/, ""))
+    .filter((d) => d.length > 0 && d.includes("."));
+  if (cleanList.length === 0) return false;
   try {
-    const host = new URL(url).hostname.toLowerCase();
-    return allowedDomains.some((d) => {
-      const clean = d.toLowerCase().trim();
-      return host === clean || host.endsWith("." + clean);
-    });
+    const parsed = new URL(String(url || "").trim());
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    if (!host) return false;
+    return cleanList.some((clean) => host === clean || host.endsWith("." + clean));
   } catch {
     return false;
   }
 }
 
 /**
- * Live primary-source fetchers for real weekend verifiable events (Snapshot GraphQL + Polymarket Gamma).
+ * Live primary-source fetcher for real verifiable Snapshot DAO governance votes.
  */
 export async function fetchSnapshotProposal(proposalId) {
   const query = `query($id: String!) {
@@ -82,8 +157,9 @@ export async function fetchSnapshotProposal(proposalId) {
   }`;
   const r = await fetch("https://hub.snapshot.org/graphql", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/1.0" },
-    body: JSON.stringify({ query, variables: { id: proposalId } })
+    headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/2.0" },
+    body: JSON.stringify({ query, variables: { id: proposalId } }),
+    signal: AbortSignal.timeout(10_000)
   });
   if (!r.ok) throw new Error(`Snapshot HTTP ${r.status}`);
   const j = await r.json();
@@ -117,40 +193,40 @@ export async function fetchSnapshotProposal(proposalId) {
   };
 }
 
-export async function fetchLiveWeekendEvents() {
-  const query = `{
-    proposals(first: 8, where: { end_gte: 1796428800, end_lte: 1796640000 }, orderBy: "votes", orderDirection: desc) {
-      id title state end votes scores scores_total choices space { id name }
-    }
-  }`;
-  try {
-    const r = await fetch("https://hub.snapshot.org/graphql", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/1.0" },
-      body: JSON.stringify({ query })
-    });
-    const j = await r.json();
-    return (j?.data?.proposals || []).map((p) => {
-      const total = Number(p.scores_total || 0);
-      const topIdx = (p.scores || []).reduce((best, s, i, arr) => (s > arr[best] ? i : best), 0);
-      const topPct = total > 0 ? Number(((p.scores[topIdx] / total) * 100).toFixed(1)) : 0;
-      return {
-        id: p.id,
-        space: p.space?.name || p.space?.id,
-        spaceId: p.space?.id,
-        title: p.title,
-        state: p.state,
-        votes: p.votes,
-        end: p.end,
-        endIso: new Date(p.end * 1000).toISOString(),
-        leadingChoice: p.choices?.[topIdx] || "N/A",
-        leadingPct: topPct,
-        sourceUrl: `https://snapshot.box/#/s:${p.space?.id}/proposal/${p.id}`
-      };
-    });
-  } catch (err) {
-    return [];
+/**
+ * Server-side live primary-source fetcher for Tribunal "Live Fetch" mode.
+ * Ensures the Claims Tribunal fetches real TLS-authenticated primary data instead of trusting client text.
+ */
+export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapshotProposalId = null }) {
+  if (!isAllowedSourceUrl(sourceUrl, allowedDomains)) {
+    throw new Error(`Source URL ${sourceUrl} is not in the policy HTTPS domain allowlist`);
   }
+  const host = new URL(sourceUrl).hostname.toLowerCase();
+  if (host === "hub.snapshot.org" || host.endsWith(".snapshot.org") || host === "snapshot.box") {
+    const pid = snapshotProposalId || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
+    const snap = await fetchSnapshotProposal(pid);
+    return {
+      sourceUrl: "https://hub.snapshot.org/graphql",
+      rawSourceText: snap.canonicalText,
+      fetchedAt: snap.fetchedAt,
+      tlsFetched: true,
+      sourceSha256: "0x" + crypto.createHash("sha256").update(snap.canonicalText).digest("hex")
+    };
+  }
+  const r = await fetch(sourceUrl, {
+    method: "GET",
+    headers: { "User-Agent": "clausecover-tribunal/2.0", Accept: "application/json, text/plain, */*" },
+    signal: AbortSignal.timeout(8_000)
+  });
+  if (!r.ok) throw new Error(`Primary source fetch failed: HTTP ${r.status}`);
+  const text = (await r.text()).slice(0, 12_000);
+  return {
+    sourceUrl,
+    rawSourceText: text,
+    fetchedAt: new Date().toISOString(),
+    tlsFetched: true,
+    sourceSha256: "0x" + crypto.createHash("sha256").update(text).digest("hex")
+  };
 }
 
 export const FLAGSHIP_AMPLEFORTH_PROPOSAL_ID =
@@ -211,7 +287,10 @@ export async function fetchSaucerSwapV2Telemetry() {
 
   const canonicalSummary = results
     .filter((r) => !r.error)
-    .map((r) => `SaucerSwap V2 Hedera Pool ${r.poolId} (${r.pair}, fee ${r.feePct}): decimalAdjustedSpot=${r.impliedSpot} (tick=${r.tick}), liquidity=${r.liquidity}, unlocked=${r.unlocked}`)
+    .map(
+      (r) =>
+        `SaucerSwap V2 Hedera Pool ${r.poolId} (${r.pair}, fee ${r.feePct}): decimalAdjustedSpot=${r.impliedSpot} (tick=${r.tick}), liquidity=${r.liquidity}, unlocked=${r.unlocked}`
+    )
     .join("\n");
 
   return {
@@ -225,11 +304,20 @@ export async function fetchSaucerSwapV2Telemetry() {
 
 export const DEFAULT_PRESET_CLAUSES = [
   {
+    id: "usdc-dai-depeg-shield",
+    title: "USDC / DAI Stablecoin Depeg Protection (>3% Divergence)",
+    category: "Stablecoin Depeg",
+    payoutHbar: 0.25,
+    durationSec: 86400,
+    allowedDomains: ["defillama.com", "status.circle.com", "api.coingecko.com"],
+    clauseText:
+      "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry."
+  },
+  {
     id: "ampleforth-dao-dissolution",
-    title: "Ampleforth DAO Governance Dissolution (Live Sat Dec 5 Vote)",
-    ensSubname: "ampleforth-dao.clausecover.eth",
+    title: "Ampleforth DAO Governance Dissolution (Closes Sun Dec 6 UTC)",
     category: "DAO Governance",
-    payoutHbar: 2.0,
+    payoutHbar: 0.25,
     durationSec: 172800,
     allowedDomains: ["hub.snapshot.org", "snapshot.box", "snapshot.org"],
     snapshotProposalId: FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
@@ -237,24 +325,12 @@ export const DEFAULT_PRESET_CLAUSES = [
       "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry."
   },
   {
-    id: "usdc-dai-depeg-shield",
-    title: "USDC / DAI Stablecoin Depeg Protection (>3% Divergence)",
-    ensSubname: "usdc-depeg.clausecover.eth",
-    category: "Stablecoin Depeg",
-    payoutHbar: 1.5,
-    durationSec: 86400,
-    allowedDomains: ["defillama.com", "api.coingecko.com", "status.circle.com", "testnet.mirrornode.hedera.com"],
-    clauseText:
-      "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry."
-  },
-  {
     id: "protocol-exploit-pause",
     title: "DeFi Vault Critical Exploit / Withdrawal Pause Cover",
-    ensSubname: "vault-exploit.clausecover.eth",
     category: "Protocol Security",
-    payoutHbar: 2.5,
+    payoutHbar: 0.25,
     durationSec: 259200,
-    allowedDomains: ["defillama.com", "rekt.news", "github.com", "x.com"],
+    allowedDomains: ["defillama.com", "rekt.news", "status.circle.com"],
     clauseText:
       "Triggers payout if an official protocol incident disclosure or DeFiLlama hacks report confirms an unauthorized smart-contract drain exceeding $1,000,000 USD OR an emergency withdrawal pause exceeding 4 hours on the covered DeFi protocol before policy expiry."
   }

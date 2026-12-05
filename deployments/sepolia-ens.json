@@ -34,11 +34,13 @@
       "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
       "role": "underwriter",
       "model": "anthropic/claude-haiku-5-5",
-      "hederaAccount": "0.0.11732230",
+      "hederaAccount": "0.0.11732224",
       "erc8004AgentId": 267,
       "subnodeTx": "0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0x61b2f486d9c15ce5bf4398dceed4ef90f05e9d370955c4a4a08ac92ebc553f5f",
-      "appEnsUrl": "https://explorer.ens.domains/actuary.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/actuary.clausecover.eth",
+      "addr": "0x9838bB4A0470C8697F788A75E8af5c3C1b30330B",
+      "ensip25Key": "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][267]"
     },
     {
       "name": "quant.clausecover.eth",
@@ -46,11 +48,13 @@
       "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
       "role": "underwriter",
       "model": "openai/gpt-5.6-luna",
-      "hederaAccount": "0.0.11732230",
+      "hederaAccount": "0.0.11732225",
       "erc8004AgentId": 268,
       "subnodeTx": "0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd30832e1b5d352865b129d2f50d1f72f46bde777bb3b01e6d2ef0f4939cf4d88",
-      "appEnsUrl": "https://explorer.ens.domains/quant.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/quant.clausecover.eth",
+      "addr": "0xd3e80f09226748485BD70c4c0c19e3Ce236FDf23",
+      "ensip25Key": "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][268]"
     },
     {
       "name": "contrarian.clausecover.eth",
@@ -58,11 +62,13 @@
       "resolvedAddress": "0x5cE34b8DD73CC3d6bC4199e841AAdA18501F2d6E",
       "role": "underwriter",
       "model": "deepseek/deepseek-v4.1-flash",
-      "hederaAccount": "0.0.11732230",
+      "hederaAccount": "0.0.11732228",
       "erc8004AgentId": 269,
       "subnodeTx": "0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xb34bd3dfbe59fd911276f150eeed2451736c788537b27589d7220d9ff0fe0bb7",
-      "appEnsUrl": "https://explorer.ens.domains/contrarian.clausecover.eth"
+      "appEnsUrl": "https://explorer.ens.domains/contrarian.clausecover.eth",
+      "addr": "0x355afb488cea771aF7C16c2a009F0F49460f0588",
+      "ensip25Key": "agent-registration[eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e][269]"
     },
     {
       "name": "tribunal-anthropic.clausecover.eth",
@@ -99,6 +105,18 @@
       "subnodeTx": "0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
       "etherscanTxUrl": "https://sepolia.etherscan.io/tx/0xd99a985d9dc068293259977695c1aa4ba6d0794c091852c6bbecd33a5acae0ee",
       "appEnsUrl": "https://explorer.ens.domains/tribunal-deepseek.clausecover.eth"
+    }
+  ],
+  "upgradedAt": "2026-12-05T03:59:30.000Z",
+  "ensip25MulticallTx": "0x16d08a1179d7e13f2e82151cb017d4064998265bcba40b51833cb3ae66502bcb",
+  "policySubnames": [
+    {
+      "ensName": "policy-3.clausecover.eth",
+      "node": "0x8e8f5b6642699ef3bcef532305613132d15291e5edc91c3cb544db1fb25b2bcd",
+      "registerTx": "0xdfce584c13a08078a0a65501944c6fb63645102b1795b8606d2e66b299137dcb",
+      "setRecordsTx": "0x5692f79ad5f8e11b3b4283d4f2e1784c904515fcec11be2e59518ca2f3456e00",
+      "explorerUrl": "https://explorer.ens.domains/policy-3.clausecover.eth",
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x5692f79ad5f8e11b3b4283d4f2e1784c904515fcec11be2e59518ca2f3456e00"
     }
   ]
 }

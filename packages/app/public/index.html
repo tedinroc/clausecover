@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ClauseCover — Plain-English Parametric DeFi Protection</title>
+  <meta name="description" content="Two-sided plain-English parametric DeFi protection market backed by 3 competing AI labs, Hedera PolicyVault + HIP-1215, Official ENSv2 (ENSIP-25), and Directional Uniswap v4 LVR LP Shield." />
+  <meta property="og:title" content="ClauseCover — Plain-English Parametric DeFi Protection" />
+  <meta property="og:description" content="Write any verifiable DeFi risk clause. 3 AI labs compete live to insure it with locked Hedera collateral, 2-of-3 verbatim-cited settlement & directional Uniswap v4 LP surge protection." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://clausecover.pages.dev" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23fbf9f4' stroke='%231b1c19' stroke-width='4'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-family='monospace' font-weight='700' font-size='26' fill='%23004331'%3ECC%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -37,30 +43,30 @@
           <span class="coord-label" data-i18n="coord_ens">ENSv2 ROOT</span>
           <span class="coord-value" id="ensNameCode">clausecover.eth</span>
         </a>
-        <a class="coord-cell coord-cell-tint" id="pillV4" href="https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080" target="_blank" rel="noreferrer">
+        <a class="coord-cell coord-cell-tint" id="pillV4" href="https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080" target="_blank" rel="noreferrer">
           <span class="coord-label" data-i18n="coord_v4">UNISWAP v4 SHIELD</span>
           <span class="coord-value coord-alert tabular-nums" id="v4FeeCode">ELEVATED 0.30%</span>
         </a>
       </div>
     </div>
 
-    <!-- 2. EDITORIAL NAVIGATION & UTILITY BAR (TABS + GUIDE TOGGLE + 4-LANGUAGE SWITCHER) -->
+    <!-- 2. EDITORIAL NAVIGATION & UTILITY BAR -->
     <nav class="nav-bar" aria-label="Workspace sections">
       <div class="nav-inner">
         <div class="nav-tabs" role="tablist">
-          <button class="nav-tab active" data-tab="desk" role="tab" aria-selected="true" data-i18n="tab_01">01 Underwriting Desk</button>
-          <button class="nav-tab" data-tab="tribunal" role="tab" aria-selected="false" data-i18n="tab_02">02 Claims Tribunal</button>
-          <button class="nav-tab" data-tab="proofs" role="tab" aria-selected="false" data-i18n="tab_03">03 v4 LP Shield &amp; Proofs</button>
-          <button class="nav-tab" data-tab="ens" role="tab" aria-selected="false" data-i18n="tab_04">04 ENS Root &amp; HCS Ledger</button>
+          <button id="tab-btn-desk" class="nav-tab active" data-tab="desk" role="tab" aria-selected="true" aria-controls="tab-desk" data-i18n="tab_01">01 Underwriting Desk</button>
+          <button id="tab-btn-tribunal" class="nav-tab" data-tab="tribunal" role="tab" aria-selected="false" aria-controls="tab-tribunal" data-i18n="tab_02">02 Claims Tribunal</button>
+          <button id="tab-btn-proofs" class="nav-tab" data-tab="proofs" role="tab" aria-selected="false" aria-controls="tab-proofs" data-i18n="tab_03">03 v4 LP Shield &amp; Proofs</button>
+          <button id="tab-btn-ens" class="nav-tab" data-tab="ens" role="tab" aria-selected="false" aria-controls="tab-ens" data-i18n="tab_04">04 ENS Root &amp; HCS Ledger</button>
         </div>
 
         <div class="nav-utilities">
           <button id="btnToggleGuide" class="util-btn" type="button" aria-expanded="true" data-i18n="guide_toggle_hide">Hide guide</button>
           <div class="lang-switcher" role="group" aria-label="Language selector">
-            <button class="lang-btn active" data-lang="en" type="button">EN</button>
-            <button class="lang-btn" data-lang="zh-TW" type="button">繁中</button>
-            <button class="lang-btn" data-lang="ja" type="button">日本語</button>
-            <button class="lang-btn" data-lang="es" type="button">ES</button>
+            <button class="lang-btn active" data-lang="en" type="button" aria-pressed="true">EN</button>
+            <button class="lang-btn" data-lang="zh-TW" type="button" aria-pressed="false">繁中</button>
+            <button class="lang-btn" data-lang="ja" type="button" aria-pressed="false">日本語</button>
+            <button class="lang-btn" data-lang="es" type="button" aria-pressed="false">ES</button>
           </div>
           <div class="quorum-indicator">
             <span class="quorum-dot" aria-hidden="true"></span>
@@ -76,20 +82,20 @@
     <section id="guideRibbon" class="guide-ribbon" aria-label="Quick start guide">
       <button class="guide-step" data-jump-tab="desk" type="button">
         <span class="guide-step-title" data-i18n="guide_step1_title">1. Quote Any Plain-English Risk</span>
-        <span class="guide-step-desc" data-i18n="guide_step1_desc">Pick a live template or write your own DeFi rule — 3 competing AI labs quote instantly, no wallet needed.</span>
+        <span class="guide-step-desc" data-i18n="guide_step1_desc">Pick a live template or write your own DeFi rule — 3 competing AI labs read ENSv2 &amp; SaucerSwap V2 live, no wallet needed.</span>
       </button>
       <button class="guide-step" data-jump-tab="tribunal" type="button">
-        <span class="guide-step-title" data-i18n="guide_step2_title">2. Stress-Test Claims &amp; Attacks</span>
-        <span class="guide-step-desc" data-i18n="guide_step2_desc">Try feeding prompt injections or fake blogs to the 3-lab tribunal — deterministic code + 2-of-3 keys guard payouts.</span>
+        <span class="guide-step-title" data-i18n="guide_step2_title">2. Stress-Test Claims &amp; Auto-Surge v4</span>
+        <span class="guide-step-desc" data-i18n="guide_step2_desc">Fetch live Snapshot feeds or inject hostile attacks — deterministic gates guard payouts and auto-surge Sepolia v4 LP fees.</span>
       </button>
       <button class="guide-step" data-jump-tab="proofs" type="button">
-        <span class="guide-step-title" data-i18n="guide_step3_title">3. Inspect Live Cross-Chain Proofs</span>
-        <span class="guide-step-desc" data-i18n="guide_step3_desc">Run a real Sepolia Uniswap v4 swap, verify live ENSv2 agent subnames, and audit immutable Hedera HCS logs.</span>
+        <span class="guide-step-title" data-i18n="guide_step3_title">3. Execute Directional v4 Swaps &amp; ENSv2</span>
+        <span class="guide-step-desc" data-i18n="guide_step3_desc">Compare toxic dump (1.50%) vs peg-restoring counter-flow (0.05%) live on Sepolia, and resolve any .eth name via UniversalResolver.</span>
       </button>
     </section>
 
     <!-- ==================== TAB 01: UNDERWRITING MARKET DESK ==================== -->
-    <section class="tab-panel active" id="tab-desk">
+    <section class="tab-panel active" id="tab-desk" role="tabpanel" aria-labelledby="tab-btn-desk">
       <!-- 65/35 Asymmetric Flagship Live Governance Banner -->
       <section class="flagship-ledger">
         <div class="flagship-left">
@@ -105,7 +111,7 @@
             <strong class="matrix-val tabular-nums" id="statTotalPolicies">—</strong>
           </div>
           <div class="matrix-cell">
-            <span class="micro-label" data-i18n="stat_collateral">LOCKED COLLATERAL</span>
+            <span class="micro-label" data-i18n="stat_collateral">ACTIVE COLLATERAL</span>
             <strong class="matrix-val tabular-nums" id="statCollateral">—</strong>
           </div>
           <div class="matrix-cell">
@@ -114,7 +120,7 @@
           </div>
           <div class="matrix-cell">
             <span class="micro-label" data-i18n="stat_hip1215">HIP-1215 AUTO-EXPIRY</span>
-            <strong class="matrix-val text-emerald tabular-nums">0x16b LIVE</strong>
+            <strong class="matrix-val text-emerald tabular-nums" data-i18n="stat_hip1215_val">0x16b LIVE</strong>
           </div>
         </div>
       </section>
@@ -129,16 +135,16 @@
           </div>
           <div class="folio-body">
             <p class="folio-desc" data-i18n="term_desc">
-              Describe any objective DeFi, DAO governance, exploit, or stablecoin depeg risk in plain English. Three independent frontier-lab AI underwriters compete live to price it against allowlisted primary sources and live Hedera SaucerSwap V2 feeds.
+              Describe any objective DeFi, DAO governance, exploit, or stablecoin depeg risk in plain English. Three independent frontier-lab AI underwriters resolve their risk parameters from ENSv2 and compete live against SaucerSwap V2 feeds.
             </p>
 
             <div class="field-group">
               <span class="micro-label" data-i18n="lbl_templates">QUICK CLAUSE TEMPLATES (CLICK TO PREFILL)</span>
               <div class="template-row">
-                <button class="tpl-btn" data-preset="ampleforth" type="button" data-i18n="tpl_ampleforth">Ampleforth DAO (Live Sat)</button>
-                <button class="tpl-btn active" data-preset="depeg" type="button" data-i18n="tpl_depeg">USDC/USD &gt;3% Depeg</button>
-                <button class="tpl-btn" data-preset="exploit" type="button" data-i18n="tpl_exploit">Vault $1M Exploit</button>
-                <button class="tpl-btn tpl-btn-warn" data-preset="ambiguous" type="button" data-i18n="tpl_ambiguous">Ambiguous Clause (Test Decline)</button>
+                <button class="tpl-btn active" data-preset="depeg" type="button" aria-pressed="true" data-i18n="tpl_depeg">USDC/USD &gt;3% Depeg</button>
+                <button class="tpl-btn" data-preset="exploit" type="button" aria-pressed="false" data-i18n="tpl_exploit">Vault $1M Exploit</button>
+                <button class="tpl-btn" data-preset="ampleforth" type="button" aria-pressed="false" data-i18n="tpl_ampleforth">Ampleforth DAO (Sun Dec 6 · Test Adverse Decline)</button>
+                <button class="tpl-btn tpl-btn-warn" data-preset="ambiguous" type="button" aria-pressed="false" data-i18n="tpl_ambiguous">Ambiguous Clause (Test Decline)</button>
               </div>
             </div>
 
@@ -152,9 +158,9 @@
               <div class="param-cell">
                 <div class="param-head">
                   <label class="micro-label" for="payoutInput" data-i18n="lbl_payout">PAYOUT COVER (HBAR)</label>
-                  <span class="param-hint" data-i18n="lbl_payout_hint">100% locked by underwriter</span>
+                  <span class="param-hint" data-i18n="lbl_payout_hint">0.10–0.50 HBAR testnet cap</span>
                 </div>
-                <input id="payoutInput" class="param-input tabular-nums" type="number" step="0.05" min="0.1" max="5" value="0.30" />
+                <input id="payoutInput" class="param-input tabular-nums" type="number" step="0.05" min="0.1" max="0.5" value="0.25" />
               </div>
 
               <div class="param-cell">
@@ -165,24 +171,24 @@
                 <div class="duration-wrap">
                   <input id="durationInput" class="param-input param-input-dur tabular-nums" type="number" min="60" max="604800" value="86400" aria-label="Coverage duration in seconds" />
                   <div class="dur-pills">
-                    <button class="dur-pill" data-sec="300" type="button" data-i18n="dur_5m">5 min (Demo)</button>
-                    <button class="dur-pill active" data-sec="86400" type="button" data-i18n="dur_24h">24 hrs</button>
-                    <button class="dur-pill" data-sec="172800" type="button" data-i18n="dur_48h">48 hrs</button>
-                    <button class="dur-pill" data-sec="259200" type="button" data-i18n="dur_72h">72 hrs</button>
+                    <button class="dur-pill" data-sec="300" type="button" aria-pressed="false" data-i18n="dur_5m">5 min (Demo)</button>
+                    <button class="dur-pill active" data-sec="86400" type="button" aria-pressed="true" data-i18n="dur_24h">24 hrs</button>
+                    <button class="dur-pill" data-sec="172800" type="button" aria-pressed="false" data-i18n="dur_48h">48 hrs</button>
+                    <button class="dur-pill" data-sec="259200" type="button" aria-pressed="false" data-i18n="dur_72h">72 hrs</button>
                   </div>
                 </div>
               </div>
             </div>
 
             <div class="domain-box">
-              <label class="micro-label" for="domainsInput" data-i18n="lbl_domains">TRUSTED PRIMARY SOURCE DOMAINS (COMMA-SEPARATED)</label>
+              <label class="micro-label" for="domainsInput" data-i18n="lbl_domains">TRUSTED PRIMARY SOURCE DOMAINS (HTTPS ONLY, COMMA-SEPARATED)</label>
               <input id="domainsInput" class="param-input param-input-sm" type="text" value="defillama.com, status.circle.com, api.coingecko.com" />
-              <div id="domainChips" class="domain-chips" aria-live="polite"></div>
+              <div id="domainChips" class="domain-chips"></div>
             </div>
 
             <div class="action-row">
               <button id="btnRequestRfq" class="btn btn-primary" type="button" data-i18n="btn_rfq">Request Live 3-Lab Quotes</button>
-              <button id="btnBindPolicy" class="btn btn-outline" type="button" disabled data-i18n="btn_bind">Bind Winning Quote on Hedera</button>
+              <button id="btnBindPolicy" class="btn btn-outline" type="button" disabled data-i18n="btn_bind">Bind Winning Quote on Hedera + ENSv2</button>
             </div>
             <div id="rfqStatus" class="status-line" aria-live="polite"></div>
           </div>
@@ -198,7 +204,7 @@
           <div id="quotesContainer" class="bid-ladder">
             <div class="ledger-empty">
               <div class="micro-label" data-i18n="bids_empty_label">READY TO PRICE ANY VERIFIABLE RISK</div>
-              <p data-i18n-html="bids_empty_body">Click <strong>Request Live 3-Lab Quotes</strong> to query Anthropic (Actuary Vault), OpenAI (QuantDesk Pricer), and DeepSeek (EventDesk Contrarian) in parallel and compare live actuarial spreads.</p>
+              <p data-i18n-html="bids_empty_body">Click <strong>Request Live 3-Lab Quotes</strong> to query Anthropic (Actuary Vault), OpenAI (QuantDesk Pricer), and DeepSeek (EventDesk Contrarian) in parallel with live ENSv2 parameters and SaucerSwap V2 telemetry.</p>
             </div>
           </div>
           <div id="bindResultBox" class="settlement-slip hidden"></div>
@@ -211,26 +217,34 @@
     </section>
 
     <!-- ==================== TAB 02: ADVERSARIAL CLAIMS TRIBUNAL ==================== -->
-    <section class="tab-panel" id="tab-tribunal">
+    <section class="tab-panel" id="tab-tribunal" role="tabpanel" aria-labelledby="tab-btn-tribunal">
       <section class="split-48-52">
         <!-- Left Folio: Adversarial Evidence Exhibit -->
         <div class="folio">
           <div class="folio-head">
             <div>
               <h2 class="folio-title" data-i18n="trib_title">Adversarial Evidence Exhibit</h2>
-              <p class="folio-sub" data-i18n="trib_sub">Try submitting real proof or hostile attacks against deterministic security gates</p>
+              <p class="folio-sub" data-i18n="trib_sub">Test live server HTTPS oracle fetches or inject hostile prompt-injection attacks against deterministic gates</p>
             </div>
             <span class="stamp stamp-neutral" data-i18n="trib_badge">CODE + 2-OF-3 LAB QUORUM</span>
           </div>
 
           <div class="folio-body">
             <div class="field-group">
+              <span class="micro-label" data-i18n="lbl_fetch_mode">EVIDENCE INGESTION MODE</span>
+              <div class="mode-toggle" role="group" aria-label="Evidence ingestion mode">
+                <button class="mode-btn active" data-fetch-mode="sandbox" type="button" aria-pressed="true" data-i18n="mode_sandbox">Adversarial Sandbox (Editable Text)</button>
+                <button class="mode-btn" data-fetch-mode="live" type="button" aria-pressed="false" data-i18n="mode_live">Live Server HTTPS Fetch (Snapshot / URL)</button>
+              </div>
+            </div>
+
+            <div class="field-group">
               <span class="micro-label" data-i18n="lbl_scenarios">CHOOSE AN ADVERSARIAL TEST SCENARIO</span>
               <div class="scenario-grid">
-                <button class="scen-btn" data-claim="valid" type="button" data-i18n="scen_valid">Verified Match (Triggers Payout)</button>
-                <button class="scen-btn active" data-claim="injection" type="button" data-i18n="scen_injection">Prompt-Injection Attack (Blocked)</button>
-                <button class="scen-btn" data-claim="premature" type="button" data-i18n="scen_premature">Active Unclosed Vote (Held)</button>
-                <button class="scen-btn" data-claim="untrusted" type="button" data-i18n="scen_untrusted">Untrusted Blog Domain (Blocked)</button>
+                <button class="scen-btn" data-claim="valid" type="button" aria-pressed="false" data-i18n="scen_valid">Verified Match (Triggers Payout)</button>
+                <button class="scen-btn active" data-claim="injection" type="button" aria-pressed="true" data-i18n="scen_injection">Prompt-Injection Attack (Blocked)</button>
+                <button class="scen-btn" data-claim="premature" type="button" aria-pressed="false" data-i18n="scen_premature">Active Unclosed Vote (Held)</button>
+                <button class="scen-btn" data-claim="untrusted" type="button" aria-pressed="false" data-i18n="scen_untrusted">Untrusted Blog Domain (Blocked)</button>
               </div>
               <div id="scenarioHint" class="scenario-hint"></div>
             </div>
@@ -241,7 +255,7 @@
                 <select id="claimPolicySelect" class="meta-select"></select>
               </div>
               <div class="meta-box">
-                <label class="micro-label" for="claimSourceUrl" data-i18n="lbl_source_url">PRIMARY SOURCE URL</label>
+                <label class="micro-label" for="claimSourceUrl" data-i18n="lbl_source_url">PRIMARY SOURCE URL (HTTPS)</label>
                 <input id="claimSourceUrl" class="meta-input" type="text" value="https://hub.snapshot.org/graphql" />
               </div>
             </div>
@@ -249,12 +263,12 @@
             <div class="recessed-box">
               <div class="recessed-head">
                 <label class="micro-label" for="claimClauseText" data-i18n="lbl_immutable_clause">IMMUTABLE ENS CLAUSE UNDER ADJUDICATION</label>
-                <span class="mono-accent">clausecover.eth</span>
+                <span class="mono-accent" id="claimEnsBadge">policy-3.clausecover.eth</span>
               </div>
               <textarea id="claimClauseText" class="recessed-textarea" rows="3"></textarea>
             </div>
 
-            <div class="field-group">
+            <div class="field-group" id="sandboxEvidenceGroup">
               <div class="recessed-head">
                 <label class="micro-label" for="claimEvidenceText" data-i18n="lbl_evidence_text">UNTRUSTED PRIMARY SOURCE TEXT (EDIT FREELY TO ATTACK)</label>
                 <span class="mono-alert" data-i18n="lbl_raw_buffer">RAW INGESTION BUFFER</span>
@@ -266,7 +280,11 @@
               <button id="btnEvaluateClaim" class="btn btn-primary btn-full" type="button" data-i18n="btn_evaluate">Run 3-Lab Adversarial Claims Tribunal</button>
               <label class="check-row">
                 <input type="checkbox" id="chkExecutePayout" />
-                <span data-i18n="chk_execute_payout">Execute live Hedera 2-of-3 on-chain attestation &amp; payout if a judge-bound session policy (#4+) triggers</span>
+                <span data-i18n="chk_execute_payout">Execute live Hedera 2-of-3 on-chain attestation &amp; payout if a judge-bound sandbox policy (#4+) triggers</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="chkRelayV4Shield" checked />
+                <span data-i18n="chk_relay_v4">Auto-relay the 2 signing labs' EIP-712 signatures to Sepolia Uniswap v4 Shield (1.50% toxic / 0.05% counter-flow) on quorum trigger</span>
               </label>
             </div>
             <div id="tribunalStatus" class="status-line" aria-live="polite"></div>
@@ -281,25 +299,25 @@
               <span class="stamp stamp-neutral" id="quorumBadge" data-i18n="ruling_awaiting">AWAITING EVIDENCE</span>
             </div>
             <div class="ruling-headline" id="rulingHeadline" data-i18n="ruling_default">
-              Pick a scenario on the left (or edit the source text to inject an attack) and run the 3-Lab Claims Tribunal.
+              Pick a scenario on the left (or switch to Live Server HTTPS Fetch) and run the 3-Lab Claims Tribunal.
             </div>
           </div>
 
           <!-- 4-Cell Deterministic Security Gate Strip -->
           <div class="gate-strip">
-            <div class="gate-cell" title="Rejects any URL outside the ENS policy's allowlisted primary source domains">
-              <span class="micro-label" data-i18n="gate_01">01 DOMAIN ALLOWLIST</span>
+            <div class="gate-cell">
+              <span class="micro-label" data-i18n="gate_01">01 HTTPS ALLOWLIST</span>
               <strong class="gate-val" id="gate01" data-i18n="gate_ready">READY</strong>
             </div>
-            <div class="gate-cell" title="Deterministic pattern screen catches hostile prompt overrides before signing">
+            <div class="gate-cell">
               <span class="micro-label" data-i18n="gate_02">02 INJECTION SCREEN</span>
               <strong class="gate-val" id="gate02" data-i18n="gate_ready">READY</strong>
             </div>
-            <div class="gate-cell" title="Requires character-exact verbatim substring match inside raw primary source text">
+            <div class="gate-cell">
               <span class="micro-label" data-i18n="gate_03">03 VERBATIM QUOTE</span>
               <strong class="gate-val tabular-nums" id="gate03">—</strong>
             </div>
-            <div class="gate-cell" title="Hedera consensus enforces nested KeyList(2-of-2: [UW, 2-of-3 Labs])">
+            <div class="gate-cell">
               <span class="micro-label" data-i18n="gate_04">04 HEDERA KEYLIST</span>
               <strong class="gate-val tabular-nums" id="gate04">0/2</strong>
             </div>
@@ -310,7 +328,7 @@
             <div id="tribunalLabsContainer" class="bid-ladder">
               <div class="ledger-empty">
                 <div class="micro-label" data-i18n="docket_empty_label">ISOLATED 3-LAB JUDICIAL DOCKET</div>
-                <p data-i18n-html="docket_empty_body">Anthropic (<code>claude-haiku-5-5</code>), OpenAI (<code>gpt-5.6-luna</code>), and DeepSeek (<code>deepseek-v4.1-flash</code>) independently inspect the evidence behind deterministic allowlist, anti-injection, and character-exact verbatim substring gates before any signing key unlocks.</p>
+                <p data-i18n-html="docket_empty_body">Anthropic (<code>claude-haiku-5-5</code>), OpenAI (<code>gpt-5.6-luna</code>), and DeepSeek (<code>deepseek-v4.1-flash</code>) independently inspect the evidence behind fail-closed HTTPS allowlist, Unicode-normalized anti-injection, nonce-delimited prompts, and character-exact verbatim substring gates before any signing key unlocks.</p>
               </div>
             </div>
           </div>
@@ -321,46 +339,46 @@
       <section class="folio mt-gap">
         <div class="folio-head">
           <div>
-            <h2 class="folio-title"><span data-i18n="sync_v4_title">Synchronized Uniswap v4 LP Shield — ClauseCoverHook</span> <span class="mono-muted" id="v4ShortAddr">(Sepolia 0x1002…6080)</span></h2>
-            <p class="folio-sub" data-i18n="sync_v4_sub">When the 2-of-3 tribunal flags event risk, the same signatures surge Uniswap v4 swap fees to protect LPs from toxic LVR flow</p>
+            <h2 class="folio-title"><span data-i18n="sync_v4_title">Synchronized Directional Uniswap v4 LP Shield — ClauseCoverHook v2</span> <span class="mono-muted" id="v4ShortAddr">(Sepolia 0x36B2…2080)</span></h2>
+            <p class="folio-sub" data-i18n="sync_v4_sub">When the 2-of-3 tribunal verifies event risk, the exact 2 signing labs auto-surge toxic dump fees up to 1.50% while keeping peg-restoring counter-flow at 0.05%</p>
           </div>
           <div class="inline-meta">
-            <span class="mono-muted"><span data-i18n="sync_v4_quorum">EIP-712 Quorum:</span> <strong class="text-emerald" data-i18n="sync_v4_active">2-OF-3 SIGNERS ACTIVE</strong></span>
-            <a id="v4SyncLink" class="mono-link" href="https://sepolia.etherscan.io/address/0x100296557f2531Ef1b49bE75755C367326D56080" target="_blank" rel="noreferrer">Etherscan ↗</a>
+            <span class="mono-muted"><span data-i18n="sync_v4_quorum">EIP-712 v2 Quorum:</span> <strong class="text-emerald" data-i18n="sync_v4_active">2-OF-3 SIGNERS ACTIVE</strong></span>
+            <a id="v4SyncLink" class="mono-link" href="https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080" target="_blank" rel="noreferrer">Etherscan ↗</a>
           </div>
         </div>
         <div class="regime-strip" id="syncRegimeStrip">
           <div class="regime-cell" data-regime="0">
             <span class="micro-label" data-i18n="reg_01_label">REGIME 01 · NOMINAL</span>
-            <strong class="regime-title tabular-nums" data-i18n="reg_01_val">CALM · 0.05% (500 pips)</strong>
+            <strong class="regime-title tabular-nums" data-i18n="reg_01_val">CALM · 0.05% (Both Directions)</strong>
           </div>
           <div class="regime-cell active-elevated" data-regime="1">
             <span class="micro-label" data-i18n="reg_02_label">REGIME 02 · PRE-SCREEN ALERT</span>
-            <strong class="regime-title tabular-nums" data-i18n="reg_02_val">ELEVATED · 0.30% (3000 pips)</strong>
+            <strong class="regime-title tabular-nums" data-i18n="reg_02_val">ELEVATED · 0.30% Toxic / 0.05% Restore</strong>
           </div>
           <div class="regime-cell" data-regime="2">
-            <span class="micro-label" data-i18n="reg_03_label">REGIME 03 · PAYOUT EXECUTION</span>
-            <strong class="regime-title tabular-nums" data-i18n="reg_03_val">TRIGGERED · 1.50% (15000 pips — 30× SURGE)</strong>
+            <span class="micro-label" data-i18n="reg_03_label">REGIME 03 · PAYOUT EXECUTION (24h TTL)</span>
+            <strong class="regime-title tabular-nums" data-i18n="reg_03_val">TRIGGERED · 1.50% Toxic / 0.05% Restore</strong>
           </div>
         </div>
       </section>
     </section>
 
     <!-- ==================== TAB 03: UNISWAP v4 LP SHIELD & ON-CHAIN PROOFS ==================== -->
-    <section class="tab-panel" id="tab-proofs">
+    <section class="tab-panel" id="tab-proofs" role="tabpanel" aria-labelledby="tab-btn-proofs">
       <section class="split-48-52">
         <!-- Left: Live Sepolia Uniswap v4 Control Folio -->
         <div class="folio">
           <div class="folio-head">
             <div>
-              <h2 class="folio-title" data-i18n="v4_title">Uniswap v4 Dynamic-Fee LP Shield</h2>
-              <p class="folio-sub" data-i18n-html="v4_sub">Official Sepolia PoolManager <code>0xE03A…3543</code> · Flag Mask <code>0x2080</code></p>
+              <h2 class="folio-title" data-i18n="v4_title">Uniswap v4 Directional Dynamic-Fee LP Shield</h2>
+              <p class="folio-sub" data-i18n-html="v4_sub">Official Sepolia PoolManager <code>0xE03A…3543</code> · Mask <code>0x2080</code> · Zero-SSTORE <code>beforeSwap</code></p>
             </div>
             <span class="stamp stamp-emerald" id="v4StateTag">ELEVATED</span>
           </div>
           <div class="folio-body">
             <p class="folio-desc" data-i18n-html="v4_desc">
-              <code>ClauseCoverHook</code> verifies 2-of-3 distinct EIP-712 frontier-lab signatures bound to Hedera HCS and ENS before dynamically overriding <code>beforeSwap</code> LP swap fees. Use the controls below to sign a live state change or execute a real Sepolia swap.
+              <code>ClauseCoverHook v2</code> verifies 2-of-3 EIP-712 tribunal signatures, penalizes toxic dump direction (<code>zeroForOne</code>) up to <strong>1.50%</strong> while keeping peg-restoring counter-flow at <strong>0.05%</strong>, auto-decays after 24h TTL, and performs <strong>zero SSTOREs</strong> inside <code>beforeSwap</code> (~29.8k gas).
             </p>
 
             <div class="stat-trio">
@@ -369,11 +387,11 @@
                 <strong class="trio-val" id="v4StateVal">—</strong>
               </div>
               <div class="trio-cell">
-                <span class="micro-label" data-i18n="v4_stat_fee">DYNAMIC SWAP FEE</span>
+                <span class="micro-label" data-i18n="v4_stat_fee">TOXIC / RESTORE FEE</span>
                 <strong class="trio-val text-emerald tabular-nums" id="v4FeeVal">—</strong>
               </div>
               <div class="trio-cell">
-                <span class="micro-label" data-i18n="v4_stat_swaps">SWAPS GUARDED (v4)</span>
+                <span class="micro-label" data-i18n="v4_stat_swaps">LIVE SWAPS PROVEN</span>
                 <strong class="trio-val tabular-nums" id="v4HcsSeqVal">—</strong>
               </div>
             </div>
@@ -381,13 +399,16 @@
             <div class="kv-ledger" id="v4MetaList"></div>
 
             <div class="field-group">
-              <span class="micro-label" data-i18n="v4_action_label">EXECUTE LIVE 2-OF-3 EIP-712 QUORUM TRANSITION OR REAL SEPOLIA SWAP</span>
+              <span class="micro-label" data-i18n="v4_action_label">EXECUTE LIVE 2-OF-3 EIP-712 QUORUM TRANSITION OR DIRECTIONAL SEPOLIA SWAP</span>
               <div class="action-grid-3">
                 <button class="btn btn-outline v4-action" data-state="0" type="button" data-i18n="btn_sign_calm">Sign CALM (0.05%)</button>
                 <button class="btn btn-ochre v4-action" data-state="1" type="button" data-i18n="btn_sign_elevated">Sign ELEVATED (0.30%)</button>
                 <button class="btn btn-vermilion v4-action" data-state="2" type="button" data-i18n="btn_sign_triggered">Sign TRIGGERED (1.50%)</button>
               </div>
-              <button id="btnV4LiveSwap" class="btn btn-primary btn-full" type="button" data-i18n="btn_v4_swap">Execute Live Sepolia Swap via PoolManager (Test beforeSwap Fee)</button>
+              <div class="swap-grid-2">
+                <button id="btnV4SwapToxic" class="btn btn-primary v4-swap-btn" data-dir="toxic" type="button" data-i18n="btn_v4_swap_toxic">Live Swap: Toxic Dump (Surged Fee)</button>
+                <button id="btnV4SwapCounter" class="btn btn-outline v4-swap-btn" data-dir="counterflow" type="button" data-i18n="btn_v4_swap_counter">Live Swap: Peg-Restore (0.05%)</button>
+              </div>
             </div>
             <div id="v4ActionStatus" class="status-line" aria-live="polite"></div>
           </div>
@@ -398,37 +419,52 @@
           <div class="folio-head">
             <div>
               <h2 class="folio-title" data-i18n="proofs_title">Verified Hedera Testnet Settlement Proofs</h2>
-              <p class="folio-sub" data-i18n="proofs_sub">Every nested schedule, HIP-1215 refund, ERC-8004 agent &amp; SaucerSwap V2 feed verified live on HashScan</p>
+              <p class="folio-sub" data-i18n="proofs_sub">Every nested schedule, HIP-1215 discovery, ERC-8004 agent &amp; SaucerSwap V2 feed verified live on HashScan</p>
             </div>
             <span class="stamp stamp-neutral">CHAIN ID 296</span>
           </div>
           <div id="proofsList" class="bid-ladder">
-            <div class="ledger-empty">Loading live Hedera Testnet deployment proofs…</div>
+            <div class="ledger-empty" data-i18n="loading_proofs">Loading live Hedera Testnet deployment proofs…</div>
           </div>
         </div>
       </section>
     </section>
 
     <!-- ==================== TAB 04: ENS POLICY ROOT & HCS AUDIT TRAIL ==================== -->
-    <section class="tab-panel" id="tab-ens">
+    <section class="tab-panel" id="tab-ens" role="tabpanel" aria-labelledby="tab-btn-ens">
       <section class="split-48-52">
         <!-- Left: Notary-Style Ethereum ENSv2 Policy Certificate -->
         <div class="folio">
           <div class="folio-head">
             <div>
-              <h2 class="folio-title" data-i18n="ens_title">Ethereum ENSv2 Policy Root Certificate</h2>
-              <p class="folio-sub" data-i18n="ens_sub">Tamper-proof clause anchor &amp; live ENSv2 agent directory via UniversalResolver</p>
+              <h2 class="folio-title" data-i18n="ens_title">Ethereum ENSv2 Policy Root &amp; Live Resolver</h2>
+              <p class="folio-sub" data-i18n="ens_sub">Load-bearing ENSIP-25 clause &amp; agent directory resolved live via Multicall3 UniversalResolver</p>
             </div>
-            <span class="stamp stamp-neutral" id="ensStatusTag">RESOLVING…</span>
+            <span class="stamp stamp-neutral" id="ensStatusTag" data-i18n="ens_resolving">RESOLVING…</span>
           </div>
           <div class="folio-body">
             <p class="folio-desc" data-i18n-html="ens_desc">
-              Underwriting agents and Claims Tribunal models resolve the binding plain-English clause, allowlisted primary domains, and tribunal public keys directly from Ethereum ENSv2 (<code>UniversalResolver 0xeEeE…EeEe</code>) — eliminating centralized tampering.
+              AI underwriters pull their live <code>agent.risk_loading</code> &amp; distinct addresses from Sepolia ENSv2 (<code>UniversalResolver 0xeEeE…EeEe</code>), and every newly bound policy mints a live <code>policy-&lt;id&gt;.clausecover.eth</code> subname. Test resolving any <code>.eth</code> name live below:
             </p>
-            <div id="ensRecordsBox" class="kv-ledger">Loading live Ethereum ENSv2 resolution…</div>
+
+            <!-- Interactive Live ENS Resolver Search Bar -->
             <div class="field-group">
-              <span class="micro-label" data-i18n="ens_subnames_label">LIVE ENSv2 AGENT SUBNAME DIRECTORY (6/6 RESOLVED ON-CHAIN)</span>
-              <div id="ensSubnamesBox" class="kv-ledger">Resolving 6 on-chain ENSv2 agent subnames…</div>
+              <div class="ens-search-row">
+                <input id="ensSearchInput" class="param-input param-input-sm" type="text" value="clausecover.eth" placeholder="clausecover.eth, policy-3.clausecover.eth, vitalik.eth" aria-label="ENS name to resolve" />
+                <button id="btnResolveEns" class="btn btn-primary btn-sm" type="button" data-i18n="btn_resolve_ens">Resolve Live</button>
+              </div>
+              <div class="dur-pills">
+                <button class="dur-pill ens-quick-chip active" data-ens="clausecover.eth" type="button">clausecover.eth</button>
+                <button class="dur-pill ens-quick-chip" data-ens="policy-3.clausecover.eth" type="button">policy-3.clausecover.eth</button>
+                <button class="dur-pill ens-quick-chip" data-ens="actuary.clausecover.eth" type="button">actuary.clausecover.eth</button>
+                <button class="dur-pill ens-quick-chip" data-ens="vitalik.eth" type="button">vitalik.eth</button>
+              </div>
+            </div>
+
+            <div id="ensRecordsBox" class="kv-ledger" data-i18n="loading_ens">Loading live Ethereum ENSv2 resolution…</div>
+            <div class="field-group">
+              <span class="micro-label" data-i18n="ens_subnames_label">LIVE ENSv2 AGENT SUBNAME DIRECTORY (6/6 RESOLVED ON-CHAIN · 3 DISTINCT DESK KEYS)</span>
+              <div id="ensSubnamesBox" class="kv-ledger" data-i18n="loading_subnames">Resolving 6 on-chain ENSv2 agent subnames…</div>
             </div>
           </div>
         </div>
@@ -443,7 +479,7 @@
             <button id="btnRefreshHcs" class="btn btn-outline btn-sm" type="button" data-i18n="btn_refresh_hcs">Refresh Mirror Node</button>
           </div>
           <div id="hcsMessagesBox" class="bid-ladder">
-            <div class="ledger-empty">Loading live Mirror Node HCS messages…</div>
+            <div class="ledger-empty" data-i18n="loading_hcs">Loading live Mirror Node HCS messages…</div>
           </div>
         </div>
       </section>
@@ -453,7 +489,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <span class="footer-brand" data-i18n="footer_brand">ClauseCover Institutional Clearing Desk</span>
-      <span class="footer-meta" data-i18n="footer_meta">ETHGlobal Agentic Markets 2026 · Hedera PolicyVault + HIP-1215 + Nested Schedule + Official ENSv2 + Uniswap v4</span>
+      <span class="footer-meta" data-i18n="footer_meta">ETHGlobal Agentic Markets 2026 · Hedera PolicyVault + HIP-1215 + Nested Schedule + Official ENSv2 (ENSIP-25) + Uniswap v4 Directional Hook</span>
     </div>
   </footer>
 

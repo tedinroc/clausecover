@@ -1,5 +1,6 @@
 import {
   createPublicClient,
+  createWalletClient,
   http,
   fallback,
   namehash,
@@ -8,19 +9,29 @@ import {
   decodeFunctionResult
 } from "viem";
 import { mainnet, sepolia } from "viem/chains";
+import { privateKeyToAccount } from "viem/accounts";
 
 export const MAINNET_ENS_REGISTRY = "0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e";
 export const MAINNET_ETH_REGISTRAR_CONTROLLER = "0x253553366Da8546fC250F225fe3d25d0C782303b";
 export const MAINNET_PUBLIC_RESOLVER = "0x231b0Ee14048e9dCcD1d247744d114a4EB5E8E63";
 
-// Official live Ethereum Sepolia ENSv2 contracts (verified on-chain Dec 2026)
+// Official live Ethereum Sepolia ENSv2 contracts + ClauseCover's dedicated ENSv2 subregistry & resolver
 export const SEPOLIA_ENSV2_CONTRACTS = {
   chainId: 11155111,
   ethRegistrar: "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3",
   ethRegistry: "0xD4eBcbBdF463C9c45784603Db0dDD499BC44A8B4",
   verifiableFactory: "0xDa70306C98E97eCe36F997a21368e53298572991",
-  universalResolver: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"
+  universalResolver: "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe",
+  userRegistry: "0x8F0D9915e03777d290Be3651F29662A59B9911a8",
+  permissionedResolver: "0x9D61a3823d9Bb315D3FC138D3447F7a2430F6BDD"
 };
+
+// Canonical ERC-7930 / CAIP-10 Hedera Testnet ERC-8004 Registry Identifier for ENSIP-25
+export const HEDERA_ERC8004_REGISTRY_REF = "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e";
+
+export function buildEnsip25Key(agentId) {
+  return `agent-registration[${HEDERA_ERC8004_REGISTRY_REF}][${agentId}]`;
+}
 
 const ENS_REGISTRY_ABI = parseAbi([
   "function resolver(bytes32 node) view returns (address)",
@@ -29,7 +40,14 @@ const ENS_REGISTRY_ABI = parseAbi([
 
 const RESOLVER_ABI = parseAbi([
   "function addr(bytes32 node) view returns (address)",
-  "function text(bytes32 node, string key) view returns (string)"
+  "function text(bytes32 node, string key) view returns (string)",
+  "function setAddress(bytes name, uint256 coinType, bytes a) external",
+  "function setText(bytes name, string key, string value) external",
+  "function multicall(bytes[] data) external returns (bytes[] results)"
+]);
+
+const USER_REGISTRY_ABI = parseAbi([
+  "function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expires) external returns (uint256 tokenId)"
 ]);
 
 const UNIVERSAL_RESOLVER_ABI = parseAbi([
@@ -91,7 +109,29 @@ export const CLAUSECOVER_TEXT_KEYS = [
   "tribunal.quorum",
   "tribunal.labs",
   "agent-context",
-  "agent-endpoint[mcp]"
+  "agent-endpoint[mcp]",
+  buildEnsip25Key(267),
+  buildEnsip25Key(268),
+  buildEnsip25Key(269)
+];
+
+export const CLAUSECOVER_SUBNAME_KEYS = [
+  "url",
+  "description",
+  "agent.role",
+  "agent.model",
+  "agent.risk_loading",
+  "hedera.account",
+  "erc8004.agentId",
+  "policy.id",
+  "policy.clause",
+  "policy.hash",
+  "policy.sources",
+  "policy.vault.hedera",
+  "policy.payout.hbar",
+  buildEnsip25Key(267),
+  buildEnsip25Key(268),
+  buildEnsip25Key(269)
 ];
 
 export const CLAUSECOVER_AGENT_SUBNAMES = [
@@ -109,8 +149,9 @@ export const CLAUSECOVER_AGENT_SUBNAMES = [
  */
 export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TEXT_KEYS, sharedClient = null) {
   const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
-  const node = namehash(ensName);
-  const dnsName = dnsEncode(ensName);
+  const cleanName = String(ensName || "").trim().toLowerCase();
+  const node = namehash(cleanName);
+  const dnsName = dnsEncode(cleanName);
 
   const addrPromise = sepoliaClient
     .readContract({
@@ -164,7 +205,7 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
   );
 
   return {
-    ensName,
+    ensName: cleanName,
     network: "sepolia-ensv2",
     node,
     registered,
@@ -172,7 +213,7 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     resolvedAddr,
     records,
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-    appEnsUrl: `https://explorer.ens.domains/${ensName}`
+    appEnsUrl: `https://explorer.ens.domains/${cleanName}`
   };
 }
 
@@ -181,29 +222,138 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
  */
 export async function resolveClauseCoverAgentDirectory(sharedClient = null) {
   const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
-  const keys = ["description", "agent.role", "agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId"];
+  const keys = [
+    "description",
+    "agent.role",
+    "agent.model",
+    "agent.risk_loading",
+    "hedera.account",
+    "erc8004.agentId",
+    buildEnsip25Key(267),
+    buildEnsip25Key(268),
+    buildEnsip25Key(269)
+  ];
   return Promise.all(CLAUSECOVER_AGENT_SUBNAMES.map((name) => resolveSepoliaEnsv2Name(name, keys, sepoliaClient)));
 }
 
 /**
- * Resolves a live ENS policy root directly from Ethereum Mainnet OR Ethereum Sepolia ENSv2.
- * Shares one Multicall3-batched Sepolia client for sub-second, zero-rate-limit resolution.
+ * Load-bearing ENSv2 helper used directly by `/api/rfq` to pull each competing AI underwriter's
+ * on-chain `agent.risk_loading`, `erc8004.agentId`, and distinct EVM address via UniversalResolver.
+ */
+export async function resolveUnderwriterEnsOverrides(sharedClient = null) {
+  const sepoliaClient = sharedClient || createEnsClients().sepoliaClient;
+  const deskNames = ["actuary.clausecover.eth", "quant.clausecover.eth", "contrarian.clausecover.eth"];
+  const keys = ["agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId"];
+  const list = await Promise.all(deskNames.map((n) => resolveSepoliaEnsv2Name(n, keys, sepoliaClient)));
+  const map = {};
+  for (const item of list) map[item.ensName] = item;
+  return map;
+}
+
+/**
+ * Mints a live policy subname (`policy-<id>.clausecover.eth`) on ClauseCover's Sepolia ENSv2 UserRegistry
+ * and writes canonical `policy.clause`, `policy.hash`, `policy.sources`, `policy.vault.hedera` to PermissionedResolver.
+ */
+export async function mintPolicySubnameOnSepolia({
+  policyId,
+  clauseText,
+  allowedDomains = [],
+  clauseHash,
+  hederaVaultId,
+  payoutHbar,
+  privateKey
+}) {
+  const cleanPk = String(privateKey || "").trim();
+  const normPk = cleanPk.startsWith("0x") ? cleanPk : `0x${cleanPk}`;
+  const account = privateKeyToAccount(normPk);
+  const label = `policy-${policyId}`;
+  const fullName = `${label}.clausecover.eth`;
+  const node = namehash(fullName);
+
+  const transport = fallback([
+    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
+    http("https://sepolia.drpc.org", { retryCount: 2 })
+  ]);
+  const publicClient = createPublicClient({ chain: sepolia, transport });
+  const walletClient = createWalletClient({ account, chain: sepolia, transport });
+
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
+  const expires = BigInt(Math.floor(Date.now() / 1000) + 365 * 86400);
+  const fullDns = dnsEncode(fullName);
+
+  // 1. Register subname on ClauseCover's dedicated Sepolia ENSv2 UserRegistry (skip if already exists)
+  let regTx = null;
+  try {
+    regTx = await walletClient.writeContract({
+      address: SEPOLIA_ENSV2_CONTRACTS.userRegistry,
+      abi: USER_REGISTRY_ABI,
+      functionName: "register",
+      args: [label, account.address, ZERO_ADDR, SEPOLIA_ENSV2_CONTRACTS.permissionedResolver, 0n, expires]
+    });
+    const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx });
+    if (regRcpt.status !== "success") throw new Error(`ENSv2 subname register reverted for ${fullName}`);
+  } catch (e) {
+    // If subname already registered on UserRegistry, continue directly to updating resolver records
+    if (!String(e.message || "").toLowerCase().includes("already")) {
+      const existing = await resolveSepoliaEnsv2Name(fullName, ["policy.id"], publicClient).catch(() => null);
+      if (!existing?.registered) throw e;
+    }
+  }
+
+  // 2. Write canonical policy text records in ONE atomic PermissionedResolver multicall (ENSv2 dns-encoded name!)
+  const records = {
+    description: `ClauseCover Parametric Policy #${policyId} — On-Chain Hedera PolicyVault (${hederaVaultId})`,
+    "policy.id": String(policyId),
+    "policy.clause": String(clauseText || "").slice(0, 1000),
+    "policy.hash": String(clauseHash || ""),
+    "policy.sources": (Array.isArray(allowedDomains) ? allowedDomains : []).join(","),
+    "policy.vault.hedera": String(hederaVaultId || ""),
+    "policy.payout.hbar": String(payoutHbar || "")
+  };
+  const calls = [
+    encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setAddress", args: [fullDns, 60n, account.address] }),
+    ...Object.entries(records).map(([k, v]) =>
+      encodeFunctionData({ abi: RESOLVER_ABI, functionName: "setText", args: [fullDns, k, v] })
+    )
+  ];
+  const setTx = await walletClient.writeContract({
+    address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
+    abi: RESOLVER_ABI,
+    functionName: "multicall",
+    args: [calls]
+  });
+  const setRcpt = await publicClient.waitForTransactionReceipt({ hash: setTx });
+  if (setRcpt.status !== "success") throw new Error(`ENSv2 resolver multicall reverted for ${fullName}`);
+
+  return {
+    ensName: fullName,
+    node,
+    registerTx: regTx,
+    setRecordsTx: setTx,
+    explorerUrl: `https://explorer.ens.domains/${fullName}`,
+    etherscanSetTxUrl: `https://sepolia.etherscan.io/tx/${setTx}`
+  };
+}
+
+/**
+ * Resolves a live ENS policy root or ANY `.eth` / `*.clausecover.eth` name from Ethereum Mainnet
+ * OR Ethereum Sepolia ENSv2 using Multicall3 batching.
  */
 export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network = "auto", sharedClients = null) {
   const clients = sharedClients || createEnsClients();
+  const cleanName = String(ensName || "clausecover.eth").trim().toLowerCase();
+  const isSubname = cleanName.split(".").length > 2;
+  const sepoliaKeys = isSubname ? CLAUSECOVER_SUBNAME_KEYS : CLAUSECOVER_TEXT_KEYS;
+
   if (network === "sepolia" || network === "sepolia-ensv2") {
-    const keys =
-      ensName.split(".").length > 2
-        ? ["description", "agent.role", "agent.model", "agent.risk_loading", "hedera.account", "erc8004.agentId", "url"]
-        : CLAUSECOVER_TEXT_KEYS;
-    return resolveSepoliaEnsv2Name(ensName, keys, clients.sepoliaClient);
+    return resolveSepoliaEnsv2Name(cleanName, sepoliaKeys, clients.sepoliaClient);
   }
 
   const { mainnetClient, sepoliaClient } = clients;
-  const node = namehash(ensName);
-  const label = ensName.replace(/\.eth$/i, "");
+  const node = namehash(cleanName);
+  const label = cleanName.replace(/\.eth$/i, "");
+  const mainnetKeys = isSubname ? CLAUSECOVER_SUBNAME_KEYS : [...CLAUSECOVER_TEXT_KEYS, "avatar", "com.twitter", "com.github"];
 
-  // Run Mainnet availability/owner check AND live Sepolia ENSv2 resolution concurrently via Multicall3!
   const mainnetChecks = (async () => {
     let availableOnMainnet = null;
     let rentPriceWei = null;
@@ -217,7 +367,7 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
         mainnetClient.readContract({ address: MAINNET_ENS_REGISTRY, abi: ENS_REGISTRY_ABI, functionName: "owner", args: [node] }),
         mainnetClient.readContract({ address: MAINNET_ENS_REGISTRY, abi: ENS_REGISTRY_ABI, functionName: "resolver", args: [node] })
       ];
-      if (!label.includes(".")) {
+      if (!label.includes(".") && cleanName.endsWith(".eth")) {
         calls.push(
           mainnetClient.readContract({ address: MAINNET_ETH_REGISTRAR_CONTROLLER, abi: CONTROLLER_ABI, functionName: "available", args: [label] }).catch(() => null),
           mainnetClient.readContract({ address: MAINNET_ETH_REGISTRAR_CONTROLLER, abi: CONTROLLER_ABI, functionName: "rentPrice", args: [label, 31536000n] }).catch(() => null)
@@ -232,7 +382,7 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
       if (resolver && resolver !== "0x0000000000000000000000000000000000000000") {
         const [a, ...txts] = await Promise.all([
           mainnetClient.readContract({ address: resolver, abi: RESOLVER_ABI, functionName: "addr", args: [node] }).catch(() => null),
-          ...CLAUSECOVER_TEXT_KEYS.map((k) =>
+          ...mainnetKeys.map((k) =>
             mainnetClient.readContract({ address: resolver, abi: RESOLVER_ABI, functionName: "text", args: [node, k] }).then((v) => [k, v]).catch(() => [k, ""])
           )
         ]);
@@ -254,12 +404,12 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
 
   const [mRes, sRes] = await Promise.all([
     mainnetChecks,
-    resolveSepoliaEnsv2Name(ensName, CLAUSECOVER_TEXT_KEYS, sepoliaClient).catch(() => null)
+    resolveSepoliaEnsv2Name(cleanName, sepoliaKeys, sepoliaClient).catch(() => null)
   ]);
 
   if (mRes.mainnetRegistered) {
     return {
-      ensName,
+      ensName: cleanName,
       network: "mainnet",
       node,
       registered: true,
@@ -272,13 +422,13 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
       resolvedAddr: mRes.resolvedAddr,
       records: Object.keys(mRes.records).length ? mRes.records : sRes?.records || {},
       universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-      appEnsUrl: `https://app.ens.domains/${ensName}`,
-      mainnetAppEnsUrl: `https://app.ens.domains/${ensName}`
+      appEnsUrl: `https://app.ens.domains/${cleanName}`,
+      mainnetAppEnsUrl: `https://app.ens.domains/${cleanName}`
     };
   }
 
   return {
-    ensName,
+    ensName: cleanName,
     network: sRes?.registered ? "sepolia-ensv2" : "mainnet",
     node,
     registered: Boolean(sRes?.registered),
@@ -291,13 +441,13 @@ export async function resolveEnsPolicyRoot(ensName = "clausecover.eth", network 
     resolvedAddr: sRes?.resolvedAddr || null,
     records: sRes?.records || {},
     universalResolver: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
-    appEnsUrl: `https://explorer.ens.domains/${ensName}`,
-    mainnetAppEnsUrl: `https://app.ens.domains/${ensName}`
+    appEnsUrl: `https://explorer.ens.domains/${cleanName}`,
+    mainnetAppEnsUrl: `https://app.ens.domains/${cleanName}`
   };
 }
 
 /**
- * Generates the exact canonical ENSIP-25 / ENSIP-26 / Policy Root records payload
+ * Generates the exact canonical ENSIP-25 + Policy Root records payload
  * to anchor onto `clausecover.eth` (Sepolia ENSv2 & Mainnet).
  */
 export function buildCanonicalEnsRecords({ hederaDeployment, sepoliaDeployment, appUrl }) {
@@ -306,25 +456,23 @@ export function buildCanonicalEnsRecords({ hederaDeployment, sepoliaDeployment, 
   return {
     url: appUrl || "https://clausecover.pages.dev",
     description:
-      "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 LP Shield)",
+      "ClauseCover — Two-Sided Plain-English Parametric DeFi Protection Market (Hedera PolicyVault + HIP-1215 + 2-of-3 Multi-Lab Claims Tribunal + Uniswap v4 Directional LP Shield)",
     "policy.flagship.id": "3",
     "policy.flagship.clause":
-      "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes with FOR > 50% of voting power before policy expiry.",
-    "policy.flagship.hash": flagship?.clauseHash || "",
+      "Triggers payout if Snapshot proposal 0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6 (Ampleforth: Distribution of DAO USDC funds to FORTH holders and ending DAO governance) closes in state 'closed' with the 'For' / approval option receiving strictly greater than 50% of total voting power before policy expiry.",
+    "policy.flagship.hash": sepoliaDeployment?.v4Pool?.clauseHash || flagship?.clauseHash || "",
     "policy.flagship.sources": "hub.snapshot.org,snapshot.box,snapshot.org",
     "policy.vault.hedera": hederaDeployment?.policyVault?.contractId || "",
     "policy.hcs.topic": hederaDeployment?.hcsTopic?.topicId || "",
     "policy.hook.sepolia": sepoliaDeployment?.clauseCoverHook?.address || "",
     "tribunal.quorum": "2-of-3",
     "tribunal.labs": actors
-      ? JSON.stringify([
-          { lab: "Anthropic claude-haiku-5-5", address: actors.labA.evmAddress, hedera: actors.labA.accountId },
-          { lab: "OpenAI gpt-5.6-luna", address: actors.labB.evmAddress, hedera: actors.labB.accountId },
-          { lab: "DeepSeek deepseek-v4.1-flash", address: actors.labC.evmAddress, hedera: actors.labC.accountId }
-        ])
-      : "",
-    "agent-context":
-      "Two-sided parametric DeFi underwriting & 2-of-3 frontier-lab claims settlement protocol. Read policy.flagship.clause & policy.flagship.hash before quoting or signing.",
-    "agent-endpoint[mcp]": `${appUrl || "https://clausecover.pages.dev"}/api/rfq`
+      ? JSON.stringify([actors.labA.evmAddress, actors.labB.evmAddress, actors.labC.evmAddress])
+      : "[]",
+    "agent-context": "https://clausecover.pages.dev/api/agents/actuary/registration.json",
+    "agent-endpoint[mcp]": "https://clausecover.pages.dev/api/rfq",
+    [buildEnsip25Key(267)]: "1",
+    [buildEnsip25Key(268)]: "1",
+    [buildEnsip25Key(269)]: "1"
   };
 }
