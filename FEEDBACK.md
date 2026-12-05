@@ -28,7 +28,7 @@ We audited our v1 hook, eliminated per-swap `SSTORE` counters in `beforeSwap`, a
 ---
 
 ## 2. What Worked Great in Uniswap v4
-1. **Per-Swap Dynamic Fee Override (`OVERRIDE_FEE_FLAG = 0x400000`) Makes Directional LVR Trivial & Ultra-Cheap:** Returning `activeFee | OVERRIDE_FEE_FLAG` directly from `beforeSwap` let us inspect `params.zeroForOne` and penalize toxic dumps (`1.50%`) while keeping stabilizing arbitrage counter-flow at `0.05%` with **zero storage writes** (`29,838` avg gas verified via Foundry `vm.record()`).
+1. **Per-Swap Dynamic Fee Override (`OVERRIDE_FEE_FLAG = 0x400000`) Keeps Directional Fees Simple:** Returning `activeFee | OVERRIDE_FEE_FLAG` directly from `beforeSwap` let us inspect `params.zeroForOne` and charge toxic dumps `1.50%` while keeping peg-restoring counter-flow at `0.05%` with zero storage writes (`29,838` avg gas via Foundry `vm.record()`).
 2. **Deterministic `CREATE2` Hook Bitmask Deployment (`0x2080`):** Mining a valid salt against canonical `0x4e59b448...` took only `3,138` keccak hashes in pure JS (`<20ms`) and deployed cleanly on Sepolia (`0x36B21ad1...2080`).
 3. **Singleton `PoolManager` `unlock` / `unlockCallback` Flash Accounting:** Packing both `int128` deltas into one `int256` (`amount0 = int128(delta >> 128)`, `amount1 = int128(delta)`) keeps custom routers compact (~4.4 KB bytecode).
 

@@ -2,13 +2,13 @@
 
 ![ClauseCover Cover](docs/media/cover.jpg)
 
-**A Two-Sided Plain-English Parametric DeFi Protection Market.**
+**A two-sided parametric DeFi protection market priced and settled from plain-English rules.**
 
-> Write any verifiable plain-English DeFi risk → 3 competing AI desks pull their parameters from ENSv2 and price it live with locked Hedera collateral → 2-of-3 verbatim-cited labs settle claims & auto-surge directional Uniswap v4 LP fees.
+> Write an objective DeFi risk clause -> three competing AI desks pull their risk loading from ENSv2 and quote against Hedera collateral -> a 2-of-3 claims tribunal verifies primary sources before unlocking Hedera payouts and directional Uniswap v4 LP fees.
 
-- **Live 24/7 Public HTTPS Desk (Zero Wallet Required):** https://clausecover.pages.dev
-- **Design System:** Google Stitch *Swiss Actuarial Paper & Ink* ([`DESIGN.md`](DESIGN.md) — `Geist` + `Noto Sans TC/JP` + `JetBrains Mono`, warm archival paper `#FBF9F4`, WCAG AA contrast, **4-language i18n (`EN` / `繁中` / `日本語` / `ES`)**, 3-step guided UX, and full 4-breakpoint responsive adaptation).
-- Built from scratch by `@tedinroc` for **ETHGlobal Agentic Markets 2026** (Dec 3–6, 2026).
+- **Live demo (no wallet needed):** https://clausecover.pages.dev
+- **UI:** Warm paper/ink editorial layout ([`DESIGN.md`](DESIGN.md)), WCAG AA contrast, 4 languages (`EN` / `繁中` / `日本語` / `ES`), responsive across desktop and mobile.
+- Built solo from scratch by `@tedinroc` for **ETHGlobal Agentic Markets 2026** (Dec 3-6, 2026).
 
 ---
 
@@ -39,20 +39,20 @@ sequenceDiagram
 
 ---
 
-## Hardened Security & Engineering Invariants (Verified via 19/19 Foundry + Fuzz Tests)
+## Security & Engineering Notes (19/19 Foundry + Fuzz Tests, 27/27 Live Checks)
 
-1. **Deterministic AI Security Gates (`packages/core/index.mjs`, `packages/agents/tribunal.mjs`):**
-   - Fail-closed HTTPS domain allowlist (rejects empty allowlists, non-`https:`, embedded `user:pass@`, trailing dots).
-   - Unicode `NFKC` normalization + zero-width/bidi character stripping + leetspeak folding + multi-language injection patterns + per-request cryptographic nonce delimiters (`<untrusted_source_<hex>>`) preventing XML tag breakout.
-   - Fail-closed single-lab injection veto (1 lab detecting injection blocks quorum even if 2 labs disagree) + character-exact verbatim substring gate + `zod` schema validation preventing `NaN` quotes.
-   - Live server-side HTTPS primary-source fetching (`fetchMode: "live"`) with TLS SHA-256 provenance alongside an explicitly fenced adversarial red-team sandbox.
-2. **Uniswap v4 Directional LVR Shield & Hardened Router (`ClauseCoverHook.sol` v2 + `ClauseCoverV4Router.sol` v2):**
-   - **Directional Asymmetric LVR:** Penalizes toxic dump direction (`zeroForOne == toxicZeroForOne`) up to `1.50%` while keeping peg-restoring counter-flow at `0.05%` so stabilizing arbitrageurs heal the pool.
-   - **Zero-SSTORE `beforeSwap` Hot Path:** Reads 1 packed storage slot (~`29,838` avg gas, **0 SSTOREs** proven via Foundry `vm.record()`).
-   - **Automatic 24h TTL Decay** (`surgeExpiresAt`), one-time immutable `bindPoolClause`, monotonic `hcsSequence`, and fork-safe `DOMAIN_SEPARATOR()`.
-   - **Caller-Scoped Router LP Positions:** `ClauseCoverV4Router v2` namespaces every LP `salt` via `keccak256(abi.encode(msg.sender, userSalt))`, splits `addLiquidity`/`removeLiquidity`, and enforces `deadline` + `minAmountOut` slippage bounds.
-3. **Hedera EVM Engineering Discoveries & Hardened `PolicyVaultV2.sol`:**
-   - Live on Hedera Testnet at [`0.0.11742244`](https://hashscan.io/testnet/contract/0.0.11742244): [`contracts/src/PolicyVaultV2.sol`](contracts/src/PolicyVaultV2.sol) (9/9 Foundry tests) incorporates our live HIP-1215 `T-1s` engineering discovery (`+3s` buffer above a disjoint settlement grace window), proving **100% pure keeperless HIP-1215 (`0x16b`) self-execution (`0.0.11743003`, `triggeredByHssSelfCall = true`, 0 fallback tx)**, removing the v1 `scheduleExecutor` backdoor in favor of cryptographic EIP-712 `UnderwriterPayoutPreAuth`, isolating the `5 HBAR` HIP-1215 gas tank from locked collateral (`availableGasTank()`), snapshotting immutable per-policy `policyLabs` keyed by `address`, allowing `NOT_TRIGGERED → TRIGGERED` upgrades, and using DoS-immune pull-fallback settlement (`claimableBalances`).
+1. **Code Gates Around the AI Tribunal (`packages/core/index.mjs`, `packages/agents/tribunal.mjs`):**
+   - Fail-closed HTTPS domain allowlist (rejects empty allowlists, plain HTTP, IPv4/IPv6 literals, non-443 ports, userinfo, and HTTP redirects) plus a 64 KB streaming body cap on live server fetches.
+   - Unicode `NFKC` normalization, zero-width/bidi stripping, leetspeak folding, and per-request random nonce XML tags (`<untrusted_source_<hex>>`).
+   - Deterministic gate failures short-circuit before calling paid LLMs. On live model runs, any single lab flagging injection vetoes quorum, and triggered verdicts must include a verbatim substring copied from the source text.
+2. **Uniswap v4 Directional LVR Hook & Scoped Router (`ClauseCoverHook.sol`, `ClauseCoverV4Router.sol`):**
+   - Toxic dump swaps (`zeroForOne == toxicZeroForOne`) pay up to `1.50%`, while counter-flow arbitrage restoring the peg stays at `0.05%`.
+   - `beforeSwap` reads one packed storage slot (`29,838` avg gas, 0 SSTOREs verified with Foundry `vm.record()`).
+   - Automatic 24h TTL decay (`surgeExpiresAt`), immutable one-time `bindPoolClause`, monotonic `hcsSequence`, and fork-safe `DOMAIN_SEPARATOR()`.
+   - `ClauseCoverV4Router` scopes LP position salts by caller (`keccak256(abi.encode(msg.sender, userSalt))`), splits `addLiquidity` / `removeLiquidity`, and enforces `deadline` and `minAmountOut`.
+3. **Hedera EVM & `PolicyVaultV2.sol`:**
+   - Live on Hedera Testnet at [`0.0.11742244`](https://hashscan.io/testnet/contract/0.0.11742244). During v1 testing, HIP-1215 (`0x16b`) fired when EVM `block.timestamp` was still `T-1s` (block start). `PolicyVaultV2` fixes this with a `+3s` buffer past a 10s grace window, proving native keeperless auto-expiry on schedule `0.0.11743003` (`triggeredByHssSelfCall = true`, 0 fallback tx).
+   - Removes the v1 `scheduleExecutor` EOA path in favor of native `triggerAccount` nested `KeyList` schedules and EIP-712 `UnderwriterPayoutPreAuth`, isolates a 5 HBAR gas tank (`availableGasTank()`), freezes `policyLabs` per policy by `address`, allows `NOT_TRIGGERED -> TRIGGERED` upgrades, and uses pull-fallback settlement (`claimableBalances`) so reverting receivers cannot brick expiry refunds.
 
 ---
 
@@ -96,9 +96,9 @@ sequenceDiagram
 
 ---
 
-## Business Model, Hedera Economics & Settlement Rails
-- **Unit Economics (`PROTOCOL_FEE_BPS = 50` / `0.50%` Origination Fee):** Each full Hedera policy lifecycle (nested `KeyList` `AccountCreate`, `bindPolicy` + `0x16b` HIP-1215 auto-expiry schedule, HCS attestations, and `ScheduleSign` payout) settles for fixed-USD Hedera fees (~`< $0.003` / `~0.04 HBAR` total), delivering `>99%` gross margin on institutional `$10k+` DeFi protection policies — economically impossible on L1 Ethereum gas while scaling linearly with agentic RFQ / policy / SaucerSwap re-hedge TPS on Hedera.
-- **Execution Architecture:** Local Node mode (`npm start` → `packages/app/server.mjs`) executes full Path A native Hedera `AccountCreate` nested `KeyList` + `ScheduleCreate` + HCS logging; our 24/7 zero-wallet Cloudflare Pages edge demo (`https://clausecover.pages.dev`) settles sandbox policies (`#5+`) via Path B `PolicyVaultV2.executePayoutWithUnderwriterSig` (EIP-712 `UnderwriterPayoutPreAuth`, verified `DIGEST_MATCH=true` on Hedera `chainId 296`).
+## Fee Model & Execution Rails
+- **Origination fee (`PROTOCOL_FEE_BPS = 50`, `0.50%`):** A full policy lifecycle on Hedera (nested `KeyList` account creation, `bindPolicy` with `0x16b` HIP-1215 expiry, HCS attestations, and `ScheduleSign` settlement) costs fixed USD fees under `$0.003` (`~0.04 HBAR`). Small-ticket and short-window parametric cover stays viable where L1 Ethereum gas would eat the premium.
+- **Two settlement paths:** Running locally (`npm start` -> `packages/app/server.mjs`) executes Path A native Hedera `AccountCreate` nested `KeyList` schedules and HCS writes. The hosted Cloudflare Pages demo (`https://clausecover.pages.dev`) settles sandbox policies (`#5+`) via Path B `PolicyVaultV2.executePayoutWithUnderwriterSig` (EIP-712 `UnderwriterPayoutPreAuth`, verified on Hedera `chainId 296`), since `@hiero-ledger/sdk` gRPC requires Node.
 
 ### Live UI Walkthrough Screenshots (Google Stitch — 4 Languages · Mobile-First)
 | Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
