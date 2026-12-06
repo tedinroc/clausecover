@@ -183,6 +183,19 @@ function tinybarsToWeibars(tb) {
 const PAGES_PREVIEW_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.clausecover\.pages\.dev$/;
 
 function corsHeaders(request) {
+  const pathname = request ? new URL(request.url).pathname : "";
+  // Public read-only ENSIP-26 discovery & MCP endpoints allow cross-origin browser MCP clients/inspectors
+  if (
+    pathname === "/api/mcp" ||
+    pathname === "/.well-known/agent.json" ||
+    pathname === "/.well-known/agent-card.json" ||
+    /^\/api\/agents\/[a-z0-9-]+\/(a2a|registration)\.json$/i.test(pathname)
+  ) {
+    return {
+      "Access-Control-Allow-Origin": "*",
+      Vary: "Origin"
+    };
+  }
   const origin = request?.headers?.get("Origin") || "";
   const allow =
     ALLOWED_ORIGINS.has(origin) || PAGES_PREVIEW_ORIGIN_RE.test(origin)
@@ -468,7 +481,7 @@ export default {
         headers: {
           ...corsHeaders(request),
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-          "Access-Control-Allow-Headers": "Content-Type"
+          "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version"
         }
       });
     }
@@ -500,8 +513,11 @@ export default {
         return jsonRes(buildMcpManifest("https://clausecover.pages.dev"), 200, request);
       }
       if (pathname === "/api/mcp" && request.method === "POST") {
-        const guardErr = checkMutationGuard(request);
-        if (guardErr) return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: guardErr } }, 403, request);
+        // Public read-only ENSIP-26 MCP endpoint: require JSON content-type (blocks simple form CSRF) while allowing browser MCP inspectors
+        const ct = (request.headers.get("Content-Type") || "").toLowerCase();
+        if (!ct.includes("application/json")) {
+          return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Content-Type must be application/json" } }, 403, request);
+        }
         const lenHeader = Number(request.headers.get("Content-Length") || 0);
         if (lenHeader > 65_536) return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Body too large" } }, 413, request);
         let rawText;

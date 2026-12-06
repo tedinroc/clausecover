@@ -16,7 +16,7 @@ After reviewing our v1 hook, we eliminated per-swap `SSTORE` counters in `before
 | :--- | :---: | :--- |
 | `ClauseCoverHook.beforeInitialize` (Foundry avg) | `866 gas` | Strictly enforces `key.fee == DYNAMIC_FEE_FLAG (0x800000)` |
 | `ClauseCoverHook.beforeSwap` (Foundry `--gas-report`, **0 SSTOREs** via `vm.record()`) | **`~29.8k` total tx gas (`~4-8k` hook delta)** | Includes `21,000` intrinsic tx base gas; actual in-`PoolManager` overhead is 1 packed SLOAD + directional `OVERRIDE_FEE_FLAG` (~2.5k of which is `SwapFeeApplied` event) |
-| `ClauseCoverHook.updatePoolRiskWithQuorum` (Sepolia cold / warm) | `175,524` cold / `57,649-77,699` warm | 2-of-3 EIP-712 `ecrecover` + monotonic `hcsSequence` + 24h TTL (`0x8f2feb3f...`) |
+| `ClauseCoverHook.updatePoolRiskWithQuorum` (Sepolia cold / warm) | `175,524` cold / `57,649-77,699` warm | 2-of-3 EIP-712 `ecrecover` + monotonic `hcsSequence` + 24h TTL (`0x0d84bb92...` cold / `0x8f2feb3f...`, `0xcb361038...` warm) |
 | `ClauseCoverV4Router.addLiquidity` (`100,000e18` wide-range `[-6000, +6000]`) | `742,979 gas` | Caller-namespaced LP salt (`0x7a9e838c...`) |
 | **Live Swap #1: `CALM` (`0.05%`, `zeroForOne=true`)** | `266,023 gas` | `-100 ccUSD -> +98.960886 ccETH`, `PoolManager` `fee = 500` (`0x9d4dd3ed...`) |
 | **Live Swap #2: `TRIGGERED` Toxic Dump (`1.50%`, `zeroForOne=true`)** | **`163,138 gas`** | `-100 ccUSD -> +95.627507 ccETH`, `PoolManager` `fee = 15000` (**30x LVR Surge**, `0xe9626219...`) |

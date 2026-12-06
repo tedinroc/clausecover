@@ -1107,8 +1107,10 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
     const hcsPart = data.hcsRecord?.sequenceNumber ? ` · HCS #${data.hcsRecord.sequenceNumber}` : "";
     const v4Part = data.v4ShieldAutoSurge?.txHash
       ? t("status_v4_auto_surged")
-      : data.v4ShieldAutoSurge?.skipped
+      : data.v4ShieldAutoSurge?.skipped && data.v4ShieldAutoSurge?.state === "TRIGGERED"
       ? t("status_v4_auto_already")
+      : data.v4ShieldAutoSurge?.skipped && data.v4ShieldAutoSurge?.reason
+      ? ` · ${data.v4ShieldAutoSurge.reason}`
       : "";
     setStatusLine(
       statusEl,
@@ -1542,15 +1544,19 @@ function renderEnsView(data) {
 
   const stdBox = $("ensStandardsBox");
   const std = ensManifest?.ensv2Standards;
-  if (res.liveStandardsVerification?.ensip28?.totalCount || res.liveStandardsVerification?.ensip31?.valid) {
+  if (
+    res.ensName === "clausecover.eth" &&
+    (res.liveStandardsVerification?.ensip28?.totalCount || res.liveStandardsVerification?.ensip31?.valid)
+  ) {
     state.rootEnsVerification = {
       live: res.liveStandardsVerification,
       dataRecords: res.dataRecords || {}
     };
   }
-  const liveVer = res.liveStandardsVerification?.ensip28?.totalCount
-    ? res.liveStandardsVerification
-    : state.rootEnsVerification?.live || res.liveStandardsVerification || null;
+  const liveVer =
+    res.ensName === "clausecover.eth" && res.liveStandardsVerification?.ensip28?.totalCount
+      ? res.liveStandardsVerification
+      : state.rootEnsVerification?.live || res.liveStandardsVerification || null;
   const prefHex =
     res.dataRecords?.["payment-preference"] ||
     state.rootEnsVerification?.dataRecords?.["payment-preference"] ||
@@ -1737,7 +1743,9 @@ $("btnHederaAgentHedge")?.addEventListener("click", async () => {
       : ex?.error
       ? ` · ${esc(ex.error)}`
       : "";
-    statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}${ratioHtml}): ${esc(dec.reasoning)}${txHtml}`;
+    const hcsHtml = data.hcsRecord?.sequenceNumber ? ` · HCS #${esc(data.hcsRecord.sequenceNumber)}` : "";
+    statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}${ratioHtml}): ${esc(dec.reasoning)}${txHtml}${hcsHtml}`;
+    if (data.hcsRecord?.sequenceNumber) await loadHcsMessages();
   } catch (err) {
     stopTimer();
     setStatusLine(statusEl, t("hedge_err_fmt", { err: err.message }), true);

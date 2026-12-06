@@ -96,12 +96,13 @@ function saveSessionPolicy(rec) {
 }
 
 const writeTimestamps = [];
-function allowOnchainWrite() {
+function canWriteOnchain() {
   const now = Date.now();
   while (writeTimestamps.length && now - writeTimestamps[0] > 3_600_000) writeTimestamps.shift();
-  if (writeTimestamps.length >= 25) return false;
-  writeTimestamps.push(now);
-  return true;
+  return writeTimestamps.length < 25;
+}
+function recordOnchainWrite() {
+  writeTimestamps.push(Date.now());
 }
 
 const DOMAIN_TOKEN_SCHEMA = z
@@ -203,13 +204,25 @@ const sepoliaPublicClient = createPublicClient({ chain: sepolia, transport: sepo
 
 function sendJson(res, status, data, req = null) {
   const effectiveReq = req || res._req;
+  const pathname = effectiveReq?.url ? new URL(effectiveReq.url, `http://127.0.0.1:${PORT}`).pathname : "";
+  const isPublicDiscovery =
+    pathname === "/api/mcp" ||
+    pathname === "/.well-known/agent.json" ||
+    pathname === "/.well-known/agent-card.json" ||
+    /^\/api\/agents\/[a-z0-9-]+\/(a2a|registration)\.json$/i.test(pathname);
   const origin = effectiveReq?.headers?.origin || "";
-  const allow = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ? origin : `http://127.0.0.1:${PORT}`;
-  res.writeHead(status, {
+  const allow = isPublicDiscovery
+    ? "*"
+    : /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    ? origin
+    : `http://127.0.0.1:${PORT}`;
+  const headers = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": allow,
     Vary: "Origin"
-  });
+  };
+  if (status === 413) headers.Connection = "close";
+  res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
 
@@ -225,6 +238,13 @@ function checkLocalMutationGuard(req) {
 
 function readBody(req, maxBytes = 131_072) {
   return new Promise((resolve, reject) => {
+    const contentLen = Number(req.headers["content-length"] || 0);
+    if (contentLen > maxBytes) {
+      req.resume();
+      const err = new Error("Payload too large");
+      err.statusCode = 413;
+      return reject(err);
+    }
     const chunks = [];
     let total = 0;
     let aborted = false;
@@ -234,7 +254,8 @@ function readBody(req, maxBytes = 131_072) {
       total += buf.length;
       if (total > maxBytes) {
         aborted = true;
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
         const err = new Error("Payload too large");
         err.statusCode = 413;
         reject(err);
@@ -389,12 +410,21 @@ const server = http.createServer(async (req, res) => {
     const pathname = url.pathname;
 
     if (req.method === "OPTIONS") {
+      const isPublicDiscovery =
+        pathname === "/api/mcp" ||
+        pathname === "/.well-known/agent.json" ||
+        pathname === "/.well-known/agent-card.json" ||
+        /^\/api\/agents\/[a-z0-9-]+\/(a2a|registration)\.json$/i.test(pathname);
       const origin = req.headers.origin || "";
-      const allow = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ? origin : `http://127.0.0.1:${PORT}`;
+      const allow = isPublicDiscovery
+        ? "*"
+        : /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+        ? origin
+        : `http://127.0.0.1:${PORT}`;
       res.writeHead(204, {
         "Access-Control-Allow-Origin": allow,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Headers": "Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version",
         Vary: "Origin"
       });
       return res.end();
@@ -418,8 +448,10 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, buildMcpManifest(appBaseUrl));
     }
     if (pathname === "/api/mcp" && req.method === "POST") {
-      const guardErr = checkLocalMutationGuard(req);
-      if (guardErr) return sendJson(res, 403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: guardErr } });
+      const ct = String(req.headers["content-type"] || "").toLowerCase();
+      if (!ct.includes("application/json")) {
+        return sendJson(res, 403, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Content-Type must be application/json" } });
+      }
       let rpc;
       try {
         rpc = await readBody(req, 65_536);
@@ -435,7 +467,7 @@ const server = http.createServer(async (req, res) => {
       const manifest = buildMcpManifest(appBaseUrl);
       if (method === "notifications/initialized" || method === "notifications/cancelled") {
         if (rpc.id === undefined) {
-          res.writeHead(202);
+          res.writeHead(202, { "Access-Control-Allow-Origin": "*", Vary: "Origin" });
           return res.end();
         }
         return sendJson(res, 200, { jsonrpc: "2.0", id, result: {} });
@@ -711,13 +743,14 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/policies/bind" && req.method === "POST") {
       const guardErr = checkLocalMutationGuard(req);
       if (guardErr) return sendJson(res, 403, { ok: false, error: guardErr });
-      if (!allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      const body = await readBody(req);
+      const check = safeValidate(BindSchema, body);
+      if (!check.success) return sendJson(res, 400, { ok: false, error: check.error.issues.map((i) => i.message).join("; ") });
       if (!hasRealHederaAccount(process.env.DEPLOYER_HEDERA_ACCOUNT_ID) || !hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
         return sendJson(res, 500, { ok: false, error: "Configure real Hedera deployer credentials in .env to bind on-chain policies." });
       }
-      const body = await readBody(req);
-      const check = BindSchema.safeParse(body);
-      if (!check.success) return sendJson(res, 400, { ok: false, error: check.error.issues.map((i) => i.message).join("; ") });
+      if (!canWriteOnchain()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      recordOnchainWrite();
       const { clauseText, payoutHbar, premiumHbar, premiumRateBps, durationSec, allowedDomains, winningDeskId, winningDeskName, mintEnsSubname } = check.data;
 
       const canonicalObj = buildCanonicalClauseObject({ clauseText, allowedDomains });
@@ -993,23 +1026,31 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (relayV4Shield && fetchMode === "live" && evaluation.quorumMet && sepoliaDep && allowOnchainWrite()) {
-        try {
-          const labKeys = [process.env.LAB_A_PRIVATE_KEY, process.env.LAB_B_PRIVATE_KEY, process.env.LAB_C_PRIVATE_KEY];
-          const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
-          const keys = signingLabs.map((sl) => labKeys[sl.index]).filter(Boolean);
-          if (keys.length === 2) {
-            v4ShieldAutoSurge = await signAndRelayV4Quorum({
-              sepoliaDep,
-              targetState: 2,
-              evidenceHash: signingLabs[0].evidenceHash,
-              hcsSequence: hcsRecord?.sequenceNumber || 15,
-              signerKeys: keys,
-              expectedClauseHash: clauseHash
-            });
+      if (relayV4Shield && evaluation.quorumMet && sepoliaDep) {
+        if (fetchMode !== "live") {
+          v4ShieldAutoSurge = {
+            skipped: true,
+            reason: "Auto-relay to Sepolia Uniswap v4 requires live server TLS fetch mode (disabled for client sandbox paste)."
+          };
+        } else if (canWriteOnchain()) {
+          try {
+            const labKeys = [process.env.LAB_A_PRIVATE_KEY, process.env.LAB_B_PRIVATE_KEY, process.env.LAB_C_PRIVATE_KEY];
+            const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
+            const keys = signingLabs.map((sl) => labKeys[sl.index]).filter(Boolean);
+            if (keys.length === 2) {
+              v4ShieldAutoSurge = await signAndRelayV4Quorum({
+                sepoliaDep,
+                targetState: 2,
+                evidenceHash: signingLabs[0].evidenceHash,
+                hcsSequence: hcsRecord?.sequenceNumber || 15,
+                signerKeys: keys,
+                expectedClauseHash: clauseHash
+              });
+              if (v4ShieldAutoSurge?.txHash) recordOnchainWrite();
+            }
+          } catch (e) {
+            v4ShieldAutoSurge = { error: e.message };
           }
-        } catch (e) {
-          v4ShieldAutoSurge = { error: e.message };
         }
       }
 
@@ -1023,7 +1064,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const check = safeValidate(AgentHedgeSchema, body);
       if (!check.success) return sendJson(res, 400, { ok: false, error: "Invalid hedge params" });
-      if (check.data.executeSwap && !allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      if (check.data.executeSwap && !canWriteOnchain()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
       const vaultEvm = hederaDep.policyVault.evmAddress;
       const uwEvm = hederaDep.actors.underwriter.evmAddress;
       const [nextId, gasTank, uwStats, saucer] = await Promise.all([
@@ -1041,6 +1082,7 @@ const server = http.createServer(async (req, res) => {
         deployerPrivateKey: hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY) ? process.env.DEPLOYER_PRIVATE_KEY : null,
         apiKey: process.env.OPENCODE_GO_API_KEY
       });
+      if (result?.execution?.executed) recordOnchainWrite();
       // Log autonomous AI treasury hedge decisions immutably to Hedera HCS Audit Tape
       let hcsRecord = null;
       if (hederaDep?.hcsTopic?.topicId && hasRealHederaAccount(process.env.DEPLOYER_HEDERA_ACCOUNT_ID) && hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
@@ -1054,8 +1096,11 @@ const server = http.createServer(async (req, res) => {
             model: `${result.agent.lab}/${result.agent.model}`,
             action: result.decision.action,
             activeExposureHbar: result.vaultSnapshot.activeExposureHbar,
+            sauceBalance: result.portfolioSnapshot?.sauceBalance ?? null,
             currentHedgeRatioPct: result.portfolioSnapshot?.currentHedgeRatioPct ?? null,
             targetHedgeRatioPct: result.portfolioSnapshot?.targetHedgeRatioPct ?? null,
+            usdcDaiDeviationBps: result.portfolioSnapshot?.usdcDaiDeviationBps ?? null,
+            whbarSauceSpot: result.portfolioSnapshot?.whbarSauceSpot ?? null,
             amountInHbar: result.execution?.amountInHbar || "0",
             sauceOut: result.execution?.actualSauceOut || "0",
             txHash: result.execution?.txHash || null
@@ -1076,7 +1121,7 @@ const server = http.createServer(async (req, res) => {
       if (!hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY) || !hasRealPrivateKey(process.env.LAB_A_PRIVATE_KEY) || !hasRealPrivateKey(process.env.LAB_C_PRIVATE_KEY)) {
         return sendJson(res, 500, { ok: false, error: "Missing Sepolia / Lab signing keys" });
       }
-      if (!allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      if (!canWriteOnchain()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
       const { targetState } = check.data;
       const latestHcs = await fetchHcsMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
       const realHcsSeq = latestHcs[0]?.sequenceNumber || 15;
@@ -1088,6 +1133,7 @@ const server = http.createServer(async (req, res) => {
         hcsSequence: realHcsSeq,
         signerKeys: [process.env.LAB_A_PRIVATE_KEY, process.env.LAB_C_PRIVATE_KEY]
       });
+      if (!result.skipped && result.txHash) recordOnchainWrite();
       return sendJson(res, 200, { ok: true, alreadyInState: Boolean(result.skipped), ...result });
     }
 
@@ -1100,7 +1146,8 @@ const server = http.createServer(async (req, res) => {
       if (!hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
         return sendJson(res, 500, { ok: false, error: "Missing DEPLOYER_PRIVATE_KEY" });
       }
-      if (!allowOnchainWrite()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      if (!canWriteOnchain()) return sendJson(res, 429, { ok: false, error: "Hourly testnet write budget reached." });
+      recordOnchainWrite();
       const { direction, amountInTokens } = check.data;
 
       const deployer = privateKeyToAccount(normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));

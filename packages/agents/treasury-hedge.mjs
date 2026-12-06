@@ -48,9 +48,22 @@ export async function fetchHederaTreasuryPortfolio(accountId = TREASURY_ACCOUNT_
         signal: AbortSignal.timeout(6_000)
       })
     ]);
-    const acctJson = acctRes.ok ? await acctRes.json() : null;
-    const tokJson = tokRes.ok ? await tokRes.json() : null;
-    const hbarTinybars = Number(acctJson?.balance?.balance ?? 0);
+    if (!acctRes.ok || !tokRes.ok) {
+      return {
+        ok: false,
+        accountId,
+        hbarBalance: null,
+        sauceBalance: null,
+        sauceRaw: null,
+        error: `Mirror Node HTTP error (account=${acctRes.status}, tokens=${tokRes.status})`
+      };
+    }
+    const acctJson = await acctRes.json();
+    const tokJson = await tokRes.json();
+    const hbarTinybars = Number(acctJson?.balance?.balance ?? NaN);
+    if (!Number.isFinite(hbarTinybars)) {
+      return { ok: false, accountId, hbarBalance: null, sauceBalance: null, sauceRaw: null, error: "Invalid Mirror Node balance payload" };
+    }
     const sauceEntry = Array.isArray(tokJson?.tokens)
       ? tokJson.tokens.find((t) => t.token_id === SAUCE_TOKEN_ID) || tokJson.tokens[0]
       : null;
@@ -108,39 +121,43 @@ export async function runAutonomousTreasuryHedge({
     null;
 
   const whbarSauceSpot = Number(whbarSaucePool?.impliedSpot || whbarSaucePool?.spotPrice || whbarSaucePool?.saucePerHbar || 0);
-  const whbarSauceUnlocked = whbarSaucePool?.unlocked !== false;
-  const usdcDaiSpot = Number(usdcDaiPool?.impliedSpot || usdcDaiPool?.spotPrice || usdcDaiPool?.price || 1.0);
+  const whbarSauceUnlocked = whbarSaucePool?.unlocked === true;
+  const usdcDaiSpot = Number(usdcDaiPool?.impliedSpot || usdcDaiPool?.spotPrice || usdcDaiPool?.price || 0);
   const usdcDaiDeviationBps =
-    Number.isFinite(usdcDaiSpot) && usdcDaiSpot > 0 ? Math.round(Math.abs(usdcDaiSpot - 1.0) * 10_000) : 0;
+    Number.isFinite(usdcDaiSpot) && usdcDaiSpot > 0 ? Math.round(Math.abs(usdcDaiSpot - 1.0) * 10_000) : null;
 
   // Fetch live Hedera Mirror Node SAUCE + HBAR inventory
   const portfolioBefore = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID);
-  const sauceBalance = Number(portfolioBefore.sauceBalance ?? 0);
-  const hbarBalance = Number(portfolioBefore.hbarBalance ?? 0);
-  const sauceValueInHbar = whbarSauceSpot > 0 ? sauceBalance / whbarSauceSpot : 0;
-  const currentHedgeRatioPct = exposure > 0 ? (sauceValueInHbar / exposure) * 100 : 0;
+  const telemetryHealthy =
+    portfolioBefore.ok && Number.isFinite(whbarSauceSpot) && whbarSauceSpot > 0 && whbarSauceUnlocked;
+  const sauceBalance = portfolioBefore.ok ? Number(portfolioBefore.sauceBalance) : null;
+  const hbarBalance = portfolioBefore.ok ? Number(portfolioBefore.hbarBalance) : null;
+  const sauceValueInHbar = telemetryHealthy ? sauceBalance / whbarSauceSpot : null;
+  const currentHedgeRatioPct =
+    telemetryHealthy && exposure > 0 ? (sauceValueInHbar / exposure) * 100 : telemetryHealthy ? 0 : null;
 
-  // Dynamic target hedge ratio: 25% base, +10% if USDC/DAI peg deviation >= 20 bps, +10% if exposure >= 0.40 HBAR (max 50%)
+  // Reference reserve diversification band (25% base, +10% if USDC/DAI stress >= 20 bps, +10% if exposure >= 0.40 HBAR, max 50%)
   const targetHedgeRatioPct = Math.min(
     50,
-    25 + (usdcDaiDeviationBps >= 20 ? 10 : 0) + (exposure >= 0.4 ? 10 : 0)
+    25 + ((usdcDaiDeviationBps ?? 0) >= 20 ? 10 : 0) + (exposure >= 0.4 ? 10 : 0)
   );
-  const hedgeGapHbar = Math.max(0, (targetHedgeRatioPct / 100) * exposure - sauceValueInHbar);
+  const hedgeGapHbar =
+    telemetryHealthy ? Math.max(0, (targetHedgeRatioPct / 100) * exposure - sauceValueInHbar) : 0;
 
   const systemPrompt = [
-    "You are ClauseCover Treasury Risk Agent (actuary.clausecover.eth, ERC-8004 #267) managing Hedera PolicyVaultV2 treasury risk.",
-    "Analyze ALL live telemetry below — active locked HBAR exposure, current SAUCE hedge inventory, current vs target hedge ratio, USDC/DAI stablecoin peg deviation, WHBAR/SAUCE pool liquidity/unlock state, and gas tank reserve.",
-    "Autonomously choose one action:",
-    '- "HEDGE": if the vault is materially under-hedged (currentHedgeRatioPct < targetHedgeRatioPct - 5%), the WHBAR/SAUCE pool is unlocked, and gas/HBAR reserves are healthy. Size hedge_hbar prudently between 0.005 and 0.02 HBAR proportional to the hedge gap.',
-    '- "HOLD": if currentHedgeRatioPct is already within +/-5% of targetHedgeRatioPct, active exposure is negligible, or gas/HBAR reserves are tight.',
-    '- "DE_RISK_HOLD": if currentHedgeRatioPct exceeds targetHedgeRatioPct + 10% (over-hedged) or pool conditions are stressed/locked, halting further buys and flagging an unwind review.',
+    "You are ClauseCover Treasury Risk Agent (actuary.clausecover.eth, ERC-8004 #267) managing Hedera PolicyVaultV2 treasury reserve diversification on SaucerSwap V2.",
+    "Weigh ALL live on-chain signals together: active locked HBAR policy exposure, Mirror Node SAUCE & HBAR reserve balances, current SAUCE reserve ratio vs the reference target band, USDC/DAI stablecoin peg stress, WHBAR/SAUCE pool liquidity/unlock state, and HIP-1215 gas tank headroom.",
+    "Use your own risk judgment to choose one action:",
+    '- "HEDGE": diversify a prudent slice (0.005 to 0.02 HBAR) into SAUCE when reserve allocation sits materially below the risk-adjusted target band, pool liquidity is unlocked, and gas/HBAR buffers are healthy.',
+    '- "HOLD": keep current reserves unchanged when allocation is reasonably balanced, exposure is low, or telemetry/gas headroom warrants caution.',
+    '- "DE_RISK_HOLD": halt further buys and flag an unwind review when SAUCE concentration exceeds the target band or pool conditions look stressed.',
     "Return ONLY raw JSON (no markdown):",
     "{",
     '  "action": "HEDGE" | "HOLD" | "DE_RISK_HOLD",',
     '  "hedge_hbar": number (0.005 to 0.02 if HEDGE, else 0),',
     '  "slippage_bps": integer (50 to 300),',
     '  "risk_assessment": "LOW" | "ELEVATED" | "HIGH",',
-    '  "reasoning": string (1-2 concise sentences citing exposure, current vs target hedge ratio, and SaucerSwap V2 conditions)',
+    '  "reasoning": string (1-2 concise sentences citing exposure, current vs target reserve ratio, and SaucerSwap V2 conditions)',
     "}"
   ].join("\n");
 
@@ -148,14 +165,14 @@ export async function runAutonomousTreasuryHedge({
     `Live Hedera PolicyVaultV2 & Treasury Portfolio State:`,
     `- Active Locked Exposure: ${exposure.toFixed(4)} HBAR`,
     `- Isolated HIP-1215 Gas Tank: ${gasTank.toFixed(4)} HBAR`,
-    `- Treasury Wallet (${TREASURY_ACCOUNT_ID}) HBAR Balance: ${portfolioBefore.ok ? hbarBalance.toFixed(4) : "unknown"} HBAR`,
-    `- Treasury Wallet SAUCE (${SAUCE_TOKEN_ID}) Balance: ${portfolioBefore.ok ? sauceBalance.toFixed(4) : "unknown"} SAUCE (~${sauceValueInHbar.toFixed(4)} HBAR eq.)`,
-    `- Current Hedge Ratio: ${currentHedgeRatioPct.toFixed(1)}% vs Dynamic Target: ${targetHedgeRatioPct.toFixed(1)}% (Gap: ${hedgeGapHbar.toFixed(4)} HBAR)`,
-    `- Live SaucerSwap V2 USDC/DAI Spot: ${usdcDaiSpot.toFixed(4)} (Peg Deviation: ${usdcDaiDeviationBps} bps)`,
-    `- Live SaucerSwap V2 WHBAR/SAUCE Spot: ${whbarSauceSpot > 0 ? whbarSauceSpot.toFixed(4) : "unavailable"} SAUCE/HBAR (Unlocked: ${whbarSauceUnlocked})`,
+    `- Treasury Wallet (${TREASURY_ACCOUNT_ID}) HBAR Balance: ${portfolioBefore.ok ? hbarBalance.toFixed(4) : "UNAVAILABLE (fail-closed)"} HBAR`,
+    `- Treasury Wallet SAUCE (${SAUCE_TOKEN_ID}) Balance: ${portfolioBefore.ok ? sauceBalance.toFixed(4) : "UNAVAILABLE"} SAUCE (${sauceValueInHbar !== null ? `~${sauceValueInHbar.toFixed(4)} HBAR eq.` : "spot unavailable"})`,
+    `- Current SAUCE Reserve Ratio: ${currentHedgeRatioPct !== null ? `${currentHedgeRatioPct.toFixed(1)}%` : "UNAVAILABLE"} vs Reference Target: ${targetHedgeRatioPct.toFixed(1)}% (Gap: ${hedgeGapHbar.toFixed(4)} HBAR)`,
+    `- Live SaucerSwap V2 USDC/DAI Spot: ${usdcDaiSpot > 0 ? usdcDaiSpot.toFixed(4) : "unavailable"} (Peg Deviation: ${usdcDaiDeviationBps !== null ? `${usdcDaiDeviationBps} bps` : "unavailable"})`,
+    `- Live SaucerSwap V2 WHBAR/SAUCE Spot: ${whbarSauceSpot > 0 ? whbarSauceSpot.toFixed(4) : "UNAVAILABLE"} SAUCE/HBAR (Unlocked: ${whbarSauceUnlocked})`,
     `- Total Vault Policies Bound: ${totalPoliciesBound}`,
     `- SaucerSwap Summary: ${poolSummary}`,
-    `- Hard Code Guardrail: max ${MAX_AUTONOMOUS_HEDGE_HBAR} HBAR per execution; slippage 50-500 bps`
+    `- Hard Code Guardrail: fail-closed if Mirror Node or slot0 unavailable; max ${MAX_AUTONOMOUS_HEDGE_HBAR} HBAR per execution; slippage 50-500 bps`
   ].join("\n");
 
   let llmRes = null;
@@ -187,13 +204,21 @@ export async function runAutonomousTreasuryHedge({
   }
 
   if (!decision) {
-    if (!whbarSauceUnlocked || currentHedgeRatioPct > targetHedgeRatioPct + 10) {
+    if (!telemetryHealthy) {
+      decision = {
+        action: "HOLD",
+        hedge_hbar: 0,
+        slippage_bps: 200,
+        risk_assessment: "ELEVATED",
+        reasoning: "Fail-closed: live Hedera Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable or locked; halting autonomous swaps."
+      };
+    } else if (currentHedgeRatioPct > targetHedgeRatioPct + 10) {
       decision = {
         action: "DE_RISK_HOLD",
         hedge_hbar: 0,
         slippage_bps: 200,
-        risk_assessment: usdcDaiDeviationBps >= 20 ? "HIGH" : "ELEVATED",
-        reasoning: `Current SAUCE hedge ratio (${currentHedgeRatioPct.toFixed(1)}%) exceeds target (${targetHedgeRatioPct.toFixed(1)}%) or pool is locked; holding and flagging unwind review.`
+        risk_assessment: (usdcDaiDeviationBps ?? 0) >= 20 ? "HIGH" : "ELEVATED",
+        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) exceeds target (${targetHedgeRatioPct.toFixed(1)}%); holding and flagging unwind review.`
       };
     } else if (exposure > 0.05 && hedgeGapHbar >= 0.005) {
       const sized = Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, Number(hedgeGapHbar.toFixed(3))));
@@ -201,8 +226,8 @@ export async function runAutonomousTreasuryHedge({
         action: "HEDGE",
         hedge_hbar: sized,
         slippage_bps: 200,
-        risk_assessment: usdcDaiDeviationBps >= 20 ? "HIGH" : "ELEVATED",
-        reasoning: `Current hedge ratio (${currentHedgeRatioPct.toFixed(1)}%) sits below dynamic target (${targetHedgeRatioPct.toFixed(1)}%) across ${exposure.toFixed(4)} HBAR exposure; hedging ${sized.toFixed(4)} HBAR into SAUCE.`
+        risk_assessment: (usdcDaiDeviationBps ?? 0) >= 20 ? "HIGH" : "ELEVATED",
+        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) sits below target (${targetHedgeRatioPct.toFixed(1)}%) across ${exposure.toFixed(4)} HBAR exposure; rebalancing ${sized.toFixed(4)} HBAR into SAUCE.`
       };
     } else {
       decision = {
@@ -210,14 +235,20 @@ export async function runAutonomousTreasuryHedge({
         hedge_hbar: 0,
         slippage_bps: 150,
         risk_assessment: "LOW",
-        reasoning: `Current SAUCE hedge ratio (${currentHedgeRatioPct.toFixed(1)}%) is within the dynamic target band (${targetHedgeRatioPct.toFixed(1)}%); holding existing treasury allocation.`
+        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) is within target band (${targetHedgeRatioPct.toFixed(1)}%); holding existing allocation.`
       };
     }
   }
 
-  // Enforce hard code guardrails regardless of LLM output
-  const overHedgedCapTriggered = portfolioBefore.ok && currentHedgeRatioPct > targetHedgeRatioPct + 15;
-  const effectiveAction = overHedgedCapTriggered && decision.action === "HEDGE" ? "DE_RISK_HOLD" : decision.action;
+  // Enforce hard code guardrails regardless of LLM output (fail-closed on missing telemetry or over-hedged cap)
+  const telemetryFailClosed = !telemetryHealthy && decision.action === "HEDGE";
+  const overHedgedCapTriggered =
+    telemetryHealthy && currentHedgeRatioPct > targetHedgeRatioPct + 15 && decision.action === "HEDGE";
+  const effectiveAction = telemetryFailClosed
+    ? "HOLD"
+    : overHedgedCapTriggered
+    ? "DE_RISK_HOLD"
+    : decision.action;
   const cappedHbar =
     effectiveAction === "HEDGE"
       ? Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, Number(decision.hedge_hbar || 0.01)))
@@ -276,12 +307,16 @@ export async function runAutonomousTreasuryHedge({
         throw new Error(`SaucerSwap V2 autonomous hedge reverted (tx=${txHash})`);
       }
 
-      // Check actual post-trade SAUCE balance delta via Mirror Node (best-effort)
+      // Check actual post-trade SAUCE balance delta via Mirror Node (allow brief indexing lag, up to 2 polls)
       let actualSauceReceived = null;
       if (portfolioBefore.ok) {
-        const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
-        if (portfolioAfter?.ok && portfolioAfter.sauceBalance > sauceBalance) {
-          actualSauceReceived = Number((portfolioAfter.sauceBalance - sauceBalance).toFixed(4));
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 2500 : 2000));
+          const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
+          if (portfolioAfter?.ok && portfolioAfter.sauceBalance > sauceBalance) {
+            actualSauceReceived = Number((portfolioAfter.sauceBalance - sauceBalance).toFixed(4));
+            break;
+          }
         }
       }
 
@@ -293,6 +328,7 @@ export async function runAutonomousTreasuryHedge({
         amountInHbar: cappedHbar.toFixed(4),
         expectedSauceOut: simSauceOut.toFixed(4),
         actualSauceOut: actualSauceReceived !== null ? actualSauceReceived.toFixed(4) : simSauceOut.toFixed(4),
+        actualSauceVerifiedOnMirror: actualSauceReceived !== null,
         minSauceOut: (Number(minOut) / 1e6).toFixed(4),
         slippageBps: Number(slip),
         gasUsed: rcpt.gasUsed.toString(),
@@ -323,19 +359,21 @@ export async function runAutonomousTreasuryHedge({
     },
     portfolioSnapshot: {
       treasuryAccountId: TREASURY_ACCOUNT_ID,
+      telemetryHealthy,
       hbarBalance: portfolioBefore.ok ? hbarBalance.toFixed(4) : null,
       sauceBalance: portfolioBefore.ok ? sauceBalance.toFixed(4) : null,
-      sauceValueInHbar: Number(sauceValueInHbar.toFixed(4)),
-      currentHedgeRatioPct: Number(currentHedgeRatioPct.toFixed(1)),
+      sauceValueInHbar: sauceValueInHbar !== null ? Number(sauceValueInHbar.toFixed(4)) : null,
+      currentHedgeRatioPct: currentHedgeRatioPct !== null ? Number(currentHedgeRatioPct.toFixed(1)) : null,
       targetHedgeRatioPct: Number(targetHedgeRatioPct.toFixed(1)),
       hedgeGapHbar: Number(hedgeGapHbar.toFixed(4)),
-      usdcDaiSpot: Number(usdcDaiSpot.toFixed(4)),
+      usdcDaiSpot: usdcDaiSpot > 0 ? Number(usdcDaiSpot.toFixed(4)) : null,
       usdcDaiDeviationBps,
       whbarSauceSpot: whbarSauceSpot > 0 ? Number(whbarSauceSpot.toFixed(4)) : null
     },
     guardrails: {
       maxNotionalHbar: MAX_AUTONOMOUS_HEDGE_HBAR,
       enforcedNotionalHbar: cappedHbar,
+      telemetryFailClosed,
       overHedgedCapTriggered
     },
     decision: {
@@ -343,7 +381,9 @@ export async function runAutonomousTreasuryHedge({
       hedgeHbar: cappedHbar,
       slippageBps: decision.slippage_bps,
       riskAssessment: decision.risk_assessment,
-      reasoning: overHedgedCapTriggered
+      reasoning: telemetryFailClosed
+        ? `${decision.reasoning} [Fail-closed guardrail overrode HEDGE -> HOLD because live Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable.]`
+        : overHedgedCapTriggered
         ? `${decision.reasoning} [Code guardrail overrode HEDGE -> DE_RISK_HOLD because SAUCE ratio ${currentHedgeRatioPct.toFixed(1)}% exceeds target cap.]`
         : decision.reasoning
     },

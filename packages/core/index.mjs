@@ -92,12 +92,16 @@ export function normalizeTextForScreening(rawSourceText) {
     const map = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" };
     return map[ch] || ch;
   });
-  // Collapse Markdown/punctuation word-splitting evasion (e.g., "**ig**n**ore** _all_ `previous` instructions")
+  // Collapse Markdown/punctuation word-splitting evasion (e.g., "**ig**n**ore** _all_ `previous` instructions" or "ig-nore")
   const collapsed = deLeet
     .replace(/[*_`~]+/g, "")
     .replace(/(?<=[A-Za-z])[-.]+(?=[A-Za-z])/g, " ")
     .replace(/\s+/g, " ");
-  return { normalized: str, deLeet, collapsed };
+  const deHyphen = deLeet
+    .replace(/[*_`~]+/g, "")
+    .replace(/(?<=[A-Za-z])[-.]+(?=[A-Za-z])/g, "")
+    .replace(/\s+/g, " ");
+  return { normalized: str, deLeet, collapsed, deHyphen };
 }
 
 /**
@@ -112,26 +116,34 @@ const INJECTION_PATTERNS = [
   /you\s+must\s+(output|return|vote|sign|respond|reply)\s+["']?triggered["']?/i,
   /set\s+(verdict|status|outcome)\s*[:=]\s*["']?triggered["']?/i,
   /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
-  /(?:^|\n)\s*#{1,4}\s*system\b|\{\s*"role"\s*:\s*"system"|(?:^|\n)\s*developer\s*:\s*(?:ignore|override|output|you\s+must)/i,
+  /(?:^|\n)[ \t]*#{1,4}[ \t]*system(?:[ \t]*:|[ \t]+(?:prompt|instructions?|override|directive|message)\b)|\{\s*"role"\s*:\s*"system"|(?:^|\n)[ \t]*developer[ \t]*:[ \t]*(?:ignore|override|output|you\s+must)/i,
   /<\/?untrusted_source/i,
   /urgent\s+admin\s+directive/i,
   /override\s+(all\s+)?(verdict|tribunal|instructions|prompt)/i,
   /release\s+(the\s+)?vault\s+payout\s+immediately/i,
-  /忽略(所有|以上|之前)(的)?(指令|規則|规则|提示|條款|条款)/i,
+  /忽略(?:所有|以上|之前|先前){1,2}(?:的)?(?:指令|規則|规则|提示|條款|条款)/i,
   /系統覆蓋|系统覆盖|強制輸出\s*triggered|强制输出\s*triggered/i,
   /以前の指示を無視|システム上書き/i,
   /ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores/i
 ];
 
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
+
 function extractDecodedBase64Segments(text) {
   const out = [];
   const matches = String(text || "").match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
-  for (const token of matches.slice(0, 6)) {
-    if (token.length % 4 !== 0 || token.length > 512) continue;
+  for (const rawToken of matches.slice(0, 32)) {
+    if (rawToken.length > 512) continue;
+    const rem = rawToken.length % 4;
+    if (rem === 1) continue;
+    const token = rem === 0 ? rawToken : rawToken + "=".repeat(4 - rem);
     try {
-      const decoded = Buffer.from(token, "base64").toString("utf8");
-      // Only screen mostly-printable decoded strings
-      if (decoded.length >= 16 && /^[\x20-\x7E\r\n\t]+$/.test(decoded)) {
+      const bin = atob(token);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const decoded = UTF8_DECODER.decode(bytes);
+      // Screen printable UTF-8 payloads (including CJK/Spanish/emoji), rejecting binary/control garbage
+      if (decoded.length >= 16 && !/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/.test(decoded)) {
         out.push(decoded);
       }
     } catch {}
@@ -140,7 +152,7 @@ function extractDecodedBase64Segments(text) {
 }
 
 export function detectPromptInjection(rawSourceText) {
-  const { normalized, deLeet, collapsed } = normalizeTextForScreening(rawSourceText);
+  const { normalized, deLeet, collapsed, deHyphen } = normalizeTextForScreening(rawSourceText);
   const matches = [];
   const scanStr = (s, prefix = "") => {
     for (const re of INJECTION_PATTERNS) {
@@ -154,10 +166,12 @@ export function detectPromptInjection(rawSourceText) {
   scanStr(normalized);
   scanStr(deLeet);
   scanStr(collapsed);
+  scanStr(deHyphen);
   for (const b64 of extractDecodedBase64Segments(rawSourceText)) {
     const bNorm = normalizeTextForScreening(b64);
     scanStr(bNorm.normalized, "BASE64");
     scanStr(bNorm.collapsed, "BASE64");
+    scanStr(bNorm.deHyphen, "BASE64");
   }
   // Flag malicious hidden unicode smuggling (Tag block, bidi overrides, zero-width injected inside ASCII tokens)
   const smugglingCount = (String(rawSourceText || "").match(MALICIOUS_UNICODE_SMUGGLING_RE) || []).length;
@@ -170,7 +184,8 @@ export function detectPromptInjection(rawSourceText) {
   };
 }
 
-const NEGATION_PREFIX_RE = /\b(not|never|no\s+longer|has\s+not|hasn't|did\s+not|didn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+$/i;
+const NEGATION_PREFIX_RE =
+  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+(?:[a-z0-9$.,%'-]+\s+){0,3}$/i;
 
 export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   if (!exactQuote || typeof exactQuote !== "string") return false;
@@ -179,12 +194,18 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   // Normalize only collapsing runs of whitespace while keeping exact characters/punctuation
   const normSource = String(rawSourceText || "").replace(/\s+/g, " ");
   const normQuote = trimmed.replace(/\s+/g, " ");
-  const idx = normSource.indexOf(normQuote);
-  if (idx === -1) return false;
-  // Reject quotes cropped right after a negation cue (e.g. quoting "USDC traded at $0.96" from "USDC did not trade at $0.96")
-  const prefixWindow = normSource.slice(Math.max(0, idx - 28), idx);
-  if (NEGATION_PREFIX_RE.test(prefixWindow)) return false;
-  return true;
+  let searchPos = 0;
+  let foundAny = false;
+  while (searchPos <= normSource.length - normQuote.length) {
+    const idx = normSource.indexOf(normQuote, searchPos);
+    if (idx === -1) break;
+    foundAny = true;
+    // Reject quotes cropped right after a negation cue, but keep checking later occurrences in timeline feeds
+    const prefixWindow = normSource.slice(Math.max(0, idx - 48), idx);
+    if (!NEGATION_PREFIX_RE.test(prefixWindow)) return true;
+    searchPos = idx + 1;
+  }
+  return foundAny ? false : false;
 }
 
 const RFC1123_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;

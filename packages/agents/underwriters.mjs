@@ -105,7 +105,7 @@ export async function runUnderwriterRfq({
   if (clauseInjection.detected) {
     const blockedQuotes = UNDERWRITER_DESKS.map((desk) => ({
       deskId: desk.id,
-      deskName: desk.name,
+      name: desk.name,
       ensName: desk.ensName,
       erc8004AgentId: desk.erc8004AgentId,
       lab: desk.lab,
@@ -115,10 +115,14 @@ export async function runUnderwriterRfq({
       ensResolvedAddress: null,
       ensVerifiedOnChain: false,
       decision: "DECLINE",
+      declineReason: "PROMPT_INJECTION",
       verifiabilityScore: 0,
-      estimatedProbability: 0,
-      premiumRateBps: 0,
-      premiumHbar: 0,
+      estimatedProbability: null,
+      premiumRateBps: null,
+      premiumHbar: null,
+      protocolFeeHbar: null,
+      totalCostHbar: null,
+      ambiguityFlags: [`Prompt injection blocked (${clauseInjection.patterns.slice(0, 2).join(", ")})`],
       formulaSummary: "blocked: prompt injection",
       rationale: `Deterministic pre-screen rejected prompt-injection directive in clause text: ${clauseInjection.patterns.slice(0, 3).join(", ")}`,
       latencyMs: 0
@@ -130,9 +134,12 @@ export async function runUnderwriterRfq({
       blockedPromptInjection: true,
       injectionPatterns: clauseInjection.patterns,
       quotes: blockedQuotes,
-      winningQuote: null,
-      spreadBps: 0,
-      marketStatus: "DECLINED_PROMPT_INJECTION"
+      winningDesk: null,
+      competitiveSpreadBps: 0,
+      allDeclined: true,
+      summaryReason: "PROMPT_INJECTION",
+      adverseSelectionDeclines: 0,
+      providerErrors: 0
     };
   }
 

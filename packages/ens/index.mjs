@@ -215,15 +215,34 @@ export function parseEnsip31PaymentPreference(hexBytes) {
     const chainType = (bytes[pos + 2] << 8) | bytes[pos + 3];
     const chainRefLen = bytes[pos + 4];
     pos += 5;
-    if (version !== 1 || pos + chainRefLen + 1 > bytes.length) {
+    // ENSIP-31 / ERC-7930: version must be 1 and every payment rail must identify a chain (chainRefLen > 0)
+    if (version !== 1 || chainRefLen === 0 || pos + chainRefLen + 1 > bytes.length) {
       return { valid: false, rails: [], raw: hexBytes };
     }
-    let chainIdBig = 0n;
-    for (let j = 0; j < chainRefLen; j++) chainIdBig = (chainIdBig << 8n) | BigInt(bytes[pos + j]);
+    const chainRefSlice = bytes.slice(pos, pos + chainRefLen);
+    // EIP-155 chainReference must be minimal big-endian (no leading zero byte)
+    if (chainType === 0 && chainRefSlice[0] === 0) {
+      return { valid: false, rails: [], raw: hexBytes };
+    }
+    const chainRefHex =
+      "0x" +
+      Array.from(chainRefSlice)
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    let chainId = null;
+    if (chainType === 0 && chainRefLen <= 6) {
+      let chainIdBig = 0n;
+      for (let j = 0; j < chainRefLen; j++) chainIdBig = (chainIdBig << 8n) | BigInt(chainRefSlice[j]);
+      chainId = Number(chainIdBig);
+    }
     pos += chainRefLen;
     const addrLen = bytes[pos];
     pos += 1;
     if (pos + addrLen > bytes.length) return { valid: false, rails: [], raw: hexBytes };
+    // EIP-155 token address must be 0 (native asset) or 20 bytes (ERC-20)
+    if (chainType === 0 && addrLen !== 0 && addrLen !== 20) {
+      return { valid: false, rails: [], raw: hexBytes };
+    }
     const addrHex =
       addrLen === 0
         ? null
@@ -232,12 +251,15 @@ export function parseEnsip31PaymentPreference(hexBytes) {
             .map((b) => b.toString(16).padStart(2, "0"))
             .join("");
     pos += addrLen;
-    const chainId = Number(chainIdBig);
-    const meta = CHAIN_META[chainId] || { name: `Chain ${chainId}`, nativeAsset: "NATIVE" };
+    const meta =
+      chainId !== null && CHAIN_META[chainId]
+        ? CHAIN_META[chainId]
+        : { name: chainId !== null ? `Chain ${chainId}` : `Chain ${chainRefHex}`, nativeAsset: "NATIVE" };
     rails.push({
       version,
       chainType: chainType === 0 ? "eip155" : `0x${chainType.toString(16).padStart(4, "0")}`,
       chainId,
+      chainReference: chainRefHex,
       chainName: meta.name,
       asset: addrLen === 0 ? meta.nativeAsset : addrHex,
       isNative: addrLen === 0
@@ -247,11 +269,16 @@ export function parseEnsip31PaymentPreference(hexBytes) {
 }
 
 /**
- * Live runtime ENSIP-28 EIP-712 Consent verifier.
- * Decodes `accounts-chains` + `accounts[<chainId>]`, fetches each `accounts[<chainId>][<lowercaseAddr>]`
- * record via Sepolia UniversalResolver, decodes `(uint256 expiresAt, bytes signature)`, verifies
- * the EIP-712 Consent signature against ENSIP-28 domain separator, and validates expiry bounds (<= 2y).
+ * Live runtime ENSIP-28 EIP-712 Consent verifier (EOA verification).
+ * Decodes `accounts-chains` + `accounts[<chainId>]` (fetching additional chain lists dynamically),
+ * fetches each `accounts[<chainId>][<lowercaseAddr>]` record via Sepolia UniversalResolver,
+ * decodes `(uint256 expiresAt, bytes signature)`, verifies the EIP-712 Consent signature against
+ * the ENSIP-28 domain separator, and validates expiry bounds (<= 2y) & strict address hygiene.
  */
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+const MAX_ENSIP28_CHAINS = 4;
+const MAX_ENSIP28_ACCOUNTS = 12;
+
 export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, sepoliaClient) {
   const chainsHex = dataRecords?.["accounts-chains"];
   if (!chainsHex || chainsHex === "0x") {
@@ -262,28 +289,56 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
     return { present: true, verifiedCount: 0, totalCount: 0, accounts: [], error: "Malformed accounts-chains" };
   }
   const chainIds = [];
-  for (let i = 0; i < cleanChains.length; i += 64) {
+  for (let i = 0; i < cleanChains.length && chainIds.length < MAX_ENSIP28_CHAINS; i += 64) {
     chainIds.push(BigInt("0x" + cleanChains.slice(i, i + 64)));
   }
 
   const dnsName = dnsEncode(ensName);
   const nowSec = BigInt(Math.floor(Date.now() / 1000));
-  const maxExpirySec = nowSec + BigInt(2 * 366 * 86400);
+  const maxExpirySec = nowSec + BigInt(2 * 365 * 86400);
   const targets = [];
 
-  for (const cid of chainIds) {
-    const addrsHex = dataRecords?.[`accounts[${cid.toString()}]`];
+  // Dynamically fetch any accounts[<cid>] list not already pre-fetched in dataRecords
+  const resolvedChainAddrs = await Promise.all(
+    chainIds.map(async (cid) => {
+      const key = `accounts[${cid.toString()}]`;
+      if (dataRecords?.[key] && dataRecords[key] !== "0x") return { cid, hex: dataRecords[key] };
+      try {
+        const res = await sepoliaClient.readContract({
+          address: SEPOLIA_ENSV2_CONTRACTS.universalResolver,
+          abi: UNIVERSAL_RESOLVER_ABI,
+          functionName: "resolve",
+          args: [dnsName, encodeFunctionData({ abi: RESOLVER_ABI, functionName: "data", args: [node, key] })]
+        });
+        const hex = decodeFunctionResult({ abi: RESOLVER_ABI, functionName: "data", data: res[0] });
+        return { cid, hex };
+      } catch {
+        return { cid, hex: null };
+      }
+    })
+  );
+
+  for (const { cid, hex: addrsHex } of resolvedChainAddrs) {
     if (!addrsHex || addrsHex === "0x") continue;
     const cleanAddrs = addrsHex.slice(2);
     if (cleanAddrs.length % 64 !== 0) continue;
-    for (let i = 0; i < cleanAddrs.length; i += 64) {
-      const addr = "0x" + cleanAddrs.slice(i + 24, i + 64);
-      targets.push({ chainId: cid, address: addr.toLowerCase() });
+    for (let i = 0; i < cleanAddrs.length && targets.length < MAX_ENSIP28_ACCOUNTS; i += 64) {
+      const upper12 = cleanAddrs.slice(i, i + 24);
+      const addr = ("0x" + cleanAddrs.slice(i + 24, i + 64)).toLowerCase();
+      // ENSIP-28 address hygiene: upper 12 bytes must be zero and address must not be zero address
+      if (!/^0{24}$/.test(upper12) || addr === ZERO_ADDRESS) {
+        targets.push({ chainId: cid, address: addr, malformedAddress: true });
+        continue;
+      }
+      targets.push({ chainId: cid, address: addr, malformedAddress: false });
     }
   }
 
   const results = await Promise.all(
-    targets.map(async ({ chainId, address }) => {
+    targets.map(async ({ chainId, address, malformedAddress }) => {
+      if (malformedAddress) {
+        return { chainId: Number(chainId), address, verified: false, reason: "invalid_address_encoding" };
+      }
       const key = `accounts[${chainId.toString()}][${address}]`;
       try {
         const res = await sepoliaClient.readContract({
@@ -297,6 +352,9 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
           return { chainId: Number(chainId), address, verified: false, reason: "missing_consent_record" };
         }
         const [expiresAt, signature] = decodeAbiParameters(parseAbiParameters("uint256, bytes"), consentBytes);
+        if (!signature || signature === "0x") {
+          return { chainId: Number(chainId), address, expiresAt: Number(expiresAt), verified: false, reason: "empty_signature" };
+        }
         if (expiresAt === 0n || expiresAt <= nowSec || expiresAt > maxExpirySec) {
           return { chainId: Number(chainId), address, expiresAt: Number(expiresAt), verified: false, reason: "invalid_expiry" };
         }
@@ -313,6 +371,7 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
           address,
           expiresAt: Number(expiresAt),
           expiresUtc: new Date(Number(expiresAt) * 1000).toISOString(),
+          verificationMethod: "eip712-eoa",
           verified: Boolean(sigValid)
         };
       } catch (err) {
@@ -324,6 +383,7 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
   const verifiedCount = results.filter((r) => r.verified).length;
   return {
     present: true,
+    verificationMethod: "eip712-eoa",
     verifiedCount,
     totalCount: results.length,
     allVerified: results.length > 0 && verifiedCount === results.length,
@@ -416,7 +476,7 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     dataRecords["accounts-chains"]
       ? await verifyEnsip28OperatedAccounts(cleanName, node, dataRecords, sepoliaClient).catch(() => null)
       : null;
-  const ensip25Keys = Object.keys(records).filter((k) => k.startsWith("agent-registration[") && records[k] === "1");
+  const ensip25Keys = Object.keys(records).filter((k) => k.startsWith("agent-registration[") && Boolean(records[k]));
 
   const registered = Boolean(
     resolver &&
@@ -536,9 +596,10 @@ export async function mintPolicySubnameOnSepolia({
     const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx });
     if (regRcpt.status !== "success") throw new Error(`ENSv2 subname register reverted for ${fullName}`);
   } catch (e) {
-    // Always verify actual on-chain registration state rather than blindly matching error strings like "already known"
+    // Always verify actual on-chain registration state (including partial mints where resolver is already bound)
     const existing = await resolveSepoliaEnsv2Name(fullName, ["policy.id"], publicClient).catch(() => null);
-    if (!existing?.registered) throw e;
+    const alreadyExists = Boolean(existing?.registered || (existing?.resolver && existing.resolver !== ZERO_ADDR));
+    if (!alreadyExists) throw e;
   }
 
   // 2. Write canonical policy text records in ONE atomic PermissionedResolver multicall (ENSv2 dns-encoded name!)
