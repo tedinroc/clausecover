@@ -30,26 +30,30 @@ const ERC20_APPROVE_ABI = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)"
 ]);
 
+const SafeNonNegNumber = (maxVal) =>
+  z.preprocess(
+    (v) => (typeof v === "boolean" || v == null || v === "" ? 0 : v),
+    z.coerce
+      .number()
+      .finite()
+      .min(0)
+      .transform((n) => Math.min(maxVal, n))
+      .catch(0)
+  );
+
 const HedgeDecisionSchema = z.object({
   action: z.enum(["HEDGE", "HOLD", "DE_RISK_UNWIND"]),
-  hedge_hbar: z.coerce
-    .number()
-    .finite()
-    .min(0)
-    .transform((n) => Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, n))
-    .catch(0),
-  unwind_sauce: z.coerce
-    .number()
-    .finite()
-    .min(0)
-    .transform((n) => Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, n))
-    .catch(0),
+  hedge_hbar: SafeNonNegNumber(MAX_AUTONOMOUS_HEDGE_HBAR),
+  unwind_sauce: SafeNonNegNumber(MAX_AUTONOMOUS_UNWIND_SAUCE),
   slippage_bps: z.coerce.number().int().min(50).max(500).catch(200),
   risk_assessment: z.enum(["LOW", "ELEVATED", "HIGH"]).catch("ELEVATED"),
-  reasoning: z.coerce
-    .string()
-    .transform((s) => s.slice(0, 420))
-    .catch("Evaluated live vault exposure, current SAUCE reserve ratio, and SaucerSwap V2 pool conditions.")
+  reasoning: z.preprocess(
+    (v) =>
+      v == null || String(v).trim() === ""
+        ? "Evaluated live vault exposure, current SAUCE reserve ratio, and SaucerSwap V2 pool conditions."
+        : String(v),
+    z.string().transform((s) => s.slice(0, 420))
+  )
 });
 
 /**
@@ -680,7 +684,8 @@ export function buildMcpManifest(appUrl = "https://clausecover.pages.dev") {
             clauseText: { type: "string" },
             payoutHbar: { type: "number", default: 0.25 },
             durationSec: { type: "integer", default: 86400 },
-            allowedDomains: { type: "array", items: { type: "string" } }
+            allowedDomains: { type: "array", items: { type: "string" } },
+            snapshotProposalId: { type: "string", description: "Optional Snapshot proposal ID for live governance telemetry" }
           }
         }
       }

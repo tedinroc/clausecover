@@ -224,7 +224,7 @@ const TWO_WORD_NEG = new Set([
   "will not", "would not", "failed to"
 ]);
 const EPISTEMIC_COLON_NEG_RE =
-  /\b(?:not\s+(?:confirmed|verified|true|triggered|halted|paused|depegged|exploited)|unconfirmed|denied|refuted|rejected|falsely|false|rumored|rumor|never\s+(?:confirmed|halted|paused|depegged|exploited)|no\s+(?:exploit|hack|depeg|halt|pause|breach))\b/i;
+  /\b(?:not\s+(?:confirmed|verified|true|triggered|halted|paused|depegged|exploited|closed|passed|final|occurred|happened|an?\s+(?:exploit|hack|depeg|halt|pause|breach))|unconfirmed|unverified|denied|refuted|rejected|debunked|disputed|hoax|fake|falsely|false|rumored|rumor|never\s+(?:confirmed|halted|paused|depegged|exploited|happened|occurred|closed|passed)|no\s+(?:exploit|hack|depeg|halt|pause|breach))\b/i;
 const BENIGN_DEFI_IDIOM_RE =
   /\b(?:(?:after|with)\s+no\s+(?:further\s+)?objections?|(?:could|did|can)\s+not\s+(?:stop|prevent|contain)\s+the\s+(?:attacker|hacker|drain|exploit|attack|breach)|failed\s+to\s+(?:hold|maintain|restore)\s+(?:the\s+)?peg|without\s+(?:authorization|permission|consent)|with\s+no\s+liquidity|proposal\s+no\s+\d+)\b/gi;
 

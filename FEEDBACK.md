@@ -4,7 +4,7 @@
 **Part 1 Target Stack:** Official Uniswap v4 `PoolManager` on Ethereum Sepolia ([`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543`](https://sepolia.etherscan.io/address/0xE03A1074c86CFeDd5C142C4F04F1a1536e203543))  
 **Live v2 Contracts on Sepolia (Sourcify Verified):**
 - `ClauseCoverHook v2` (`CREATE2` flag mask `0x2080`: `BEFORE_INITIALIZE | BEFORE_SWAP`): [`0x36B21ad1393A75F19A4894830DAA0366014F2080`](https://sepolia.etherscan.io/address/0x36B21ad1393A75F19A4894830DAA0366014F2080)
-- `ClauseCoverV4Router v2` (caller-namespaced LP position salt, `deadline`, `minAmountOut`): [`0xb9fd33b2a1059dc5dfaca23916193a007e85df50`](https://sepolia.etherscan.io/address/0xb9fd33b2a1059dc5dfaca23916193a007e85df50)
+- `ClauseCoverV4Router v2` (caller-namespaced LP position salt, `deadline`, `minAmountOut`): [`0xb9Fd33b2A1059dc5dFAcA23916193a007E85Df50`](https://sepolia.etherscan.io/address/0xb9Fd33b2A1059dc5dFAcA23916193a007E85Df50)
 
 ---
 
@@ -60,7 +60,7 @@ Built live on Hedera Testnet (`chainId 296`): [`PolicyVaultV2 0.0.11742244`](htt
 1. **HIP-1215 (`0x16b`) Block-Start `T-1s` Execution Timing Trap (Empirical Finding):**
    - Scheduling `scheduleCall(targetTime, ...)` where the callback checks `require(block.timestamp >= targetTime)` reverted in our v1 tests because Hedera executes the scheduled self-call inside the block whose `block.timestamp` is `targetTime - 1`. Adding a `+3s` buffer (`scheduleCall(refundAfter + 3, ...)`) fixed this completely, proving pure keeperless auto-expiry on schedule [`0.0.11743003`](https://hashscan.io/testnet/schedule/0.0.11743003) (`triggeredByHssSelfCall = true`, 0 fallback tx). HIP-1215 docs should highlight the `block.timestamp` rounding boundary explicitly.
 2. **EVM `msg.value` Tinybar vs. JSON-RPC Weibar (`10^10` Scale Split):**
-   - JSON-RPC `eth_sendRawTransaction` expects 18-decimal weibars while Solidity `msg.value` / `address(this).balance` sees 8-decimal tinybars. Any floating-point `.toFixed(4)` rounding in JS causes silent `INVALID_SOLIDITY_ADDRESS` or amount mismatches unless callers derive integer tinybars first and multiply by `10_000_000_000n` (`tinybarsToWeibars`).
+   - JSON-RPC `eth_sendRawTransaction` expects 18-decimal weibars while Solidity `msg.value` / `address(this).balance` sees 8-decimal tinybars. Any floating-point `.toFixed(4)` rounding in JS causes sub-tinybar truncation, JSON-RPC non-multiple-of-`10^10` weibar rejection, or `InsufficientFunding()` contract reverts unless callers derive integer tinybars first and multiply by `10_000_000_000n` (`tinybarsToWeibars`).
 3. **HTS ERC-20 `approve()` Gas vs. Native `AccountAllowanceApproveTransaction`:**
    - Calling ERC-20 `SAUCE.approve(router, amount)` via Hedera EVM JSON-RPC hit `INSUFFICIENT_GAS` at `350,000` gas, requiring `900,000` gas or a native Hedera `AccountAllowanceApproveTransaction` ([`0.0.11694773@1796526773.332145441`](https://hashscan.io/testnet/transaction/0.0.11694773@1796526773.332145441)) before executing `DE_RISK_UNWIND` (`SAUCE -> WHBAR`, [`0x593c2a1a...`](https://hashscan.io/testnet/transaction/0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661)).
 4. **Edge/Serverless Runtime Support for `@hiero-ledger/sdk`:**

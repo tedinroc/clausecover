@@ -116,7 +116,8 @@ async function main() {
 
   // 3. Load-Bearing ENSv2 + Live 3-Lab Underwriter RFQ on USDC Depeg
   console.log("\n3. Running load-bearing ENSv2 + live 3-lab RFQ (Anthropic + OpenAI + DeepSeek) on USDC >3% Depeg...");
-  const ensOverrides = await resolveUnderwriterEnsOverrides();
+  const ensClients = createEnsClients(process.env.SEPOLIA_RPC_URL);
+  const ensOverrides = await resolveUnderwriterEnsOverrides(ensClients.sepoliaClient);
   const ensResolvedDesks = Object.values(ensOverrides).filter((d) => d.registered).length;
   assert(ensResolvedDesks === 3, `Loaded 3/3 underwriter desk configs live from Sepolia ENSv2 UniversalResolver`);
 
@@ -231,13 +232,7 @@ async function main() {
   // 7. Hardened Sepolia Uniswap v4 Hook v2 (Directional LVR + Zero-SSTORE + 4 Live Swaps)
   console.log("\n7. Checking Sepolia Uniswap v4 ClauseCoverHook v2 & 4 live directional swaps...");
   const sepoliaDep = JSON.parse(fs.readFileSync(path.join(ROOT, "deployments/sepolia-v4.json"), "utf8"));
-  const sepClient = createPublicClient({
-    chain: sepolia,
-    transport: fallback([
-      http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
-      http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
-    ])
-  });
+  const sepClient = ensClients.sepoliaClient;
   const [toxicPreview, counterPreview] = await Promise.all([
     sepClient.readContract({
       address: sepoliaDep.clauseCoverHook.address,
@@ -259,7 +254,6 @@ async function main() {
 
   // 8. Official Sepolia ENSv2 (Root + ENSIP-25 + 6 Distinct Agent Subnames + policy-3.clausecover.eth)
   console.log("\n8. Checking Sepolia ENSv2 UniversalResolver (root + ENSIP-25 + 3 distinct desk keys + policy-3)...");
-  const ensClients = createEnsClients();
   const [ensRoot, agentDir, pol3Ens, pol5Ens] = await Promise.all([
     resolveEnsPolicyRoot("clausecover.eth", "sepolia", ensClients),
     resolveClauseCoverAgentDirectory(ensClients.sepoliaClient),

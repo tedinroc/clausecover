@@ -166,7 +166,6 @@ const AgentHedgeSchema = z.object({
 });
 
 const ENS_NAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
-const SAFE_POLICY_ENS_RE = /^policy-\d+\.clausecover\.eth$/i;
 const DESK_NAME_BY_AGENT_ID = {
   267: "Actuary Vault",
   268: "QuantDesk Pricer",
@@ -366,6 +365,7 @@ async function loadOnchainSessionPolicies(hederaClient, vaultEvm, knownNextId = 
     const expectedUw = hederaDep.actors.underwriter.evmAddress.toLowerCase();
     const ids = [];
     for (let id = startId; id <= latestId; id++) ids.push(id);
+    if (knownP5 && !ids.includes(5)) ids.unshift(5);
     const results = await Promise.all(
       ids.map((id) => {
         if (id === 5 && knownP5) return Promise.resolve({ id: 5, p: knownP5 });
@@ -385,8 +385,7 @@ async function loadOnchainSessionPolicies(hederaClient, vaultEvm, knownNextId = 
       if (!row) continue;
       const { id, p } = row;
       if (String(p.underwriter || "").toLowerCase() !== expectedUw) continue;
-      const expectedEns = `policy-${id}.clausecover.eth`;
-      const safeEns = String(p.ensPolicyName || "").toLowerCase() === expectedEns ? expectedEns : expectedEns;
+      const safeEns = `policy-${id}.clausecover.eth`;
       items.push({
         policyId: id,
         status: POLICY_STATUS_NAMES[Number(p.status)] || "ACTIVE",
@@ -589,7 +588,7 @@ export default {
         const id = rpc.id ?? null;
         const method = rpc.method;
         const manifest = buildMcpManifest("https://clausecover.pages.dev");
-        if (method === "notifications/initialized" || method === "notifications/cancelled") {
+        if (method.startsWith("notifications/")) {
           if (rpc.id === undefined) {
             return new Response(null, { status: 202, headers: corsHeaders(request) });
           }
@@ -922,7 +921,7 @@ export default {
           return jsonRes({ ok: false, error: "Invalid ENS name format" }, 400, request);
         }
         const network = url.searchParams.get("network") || "auto";
-        const clients = createEnsClients();
+        const clients = createEnsClients(env.SEPOLIA_RPC_URL);
         const [resolved, agentDirectory] = await Promise.all([
           resolveEnsPolicyRoot(ensName, network, clients, {
             registrationResolver: (deskId) => buildAgentRegistrationJson(deskId)
@@ -968,7 +967,7 @@ export default {
         const [snap, saucer, ensOverrides] = await Promise.all([
           snapshotProposalId ? fetchSnapshotProposal(snapshotProposalId).catch(() => null) : Promise.resolve(null),
           fetchSaucerSwapV2Telemetry().catch(() => null),
-          resolveUnderwriterEnsOverrides().catch(() => null)
+          resolveUnderwriterEnsOverrides(sepoliaClient).catch(() => null)
         ]);
 
         const contextParts = [];

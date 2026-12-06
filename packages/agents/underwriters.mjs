@@ -56,7 +56,7 @@ const UnderwriterResponseSchema = z.object({
     .array(z.coerce.string().transform((s) => s.slice(0, 80)))
     .max(4)
     .catch([]),
-  rationale: z.coerce.string().transform((s) => s.slice(0, 500)).catch(""),
+  rationale: z.preprocess((v) => (v == null ? "" : String(v)), z.string().transform((s) => s.slice(0, 500))).catch(""),
   suggested_edge_bps: z.coerce.number().finite().min(50).max(350).catch(120)
 });
 

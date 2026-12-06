@@ -8,6 +8,7 @@ const state = {
   policyDomainsById: {},
   lastTribunal: null,
   lastEnsData: null,
+  cachedAgentDirectory: [],
   rootEnsVerification: null,
   lastEnsQuery: "clausecover.eth",
   activeScenario: "injection",
@@ -667,11 +668,17 @@ function renderPolicySelect() {
 
 $("claimPolicySelect")?.addEventListener("change", async () => {
   const seq = ++policyReqSeq;
+  // Invalidate any in-flight tribunal evaluation for the previous policy so its response never overwrites the newly selected policy (M3)
+  tribunalReqSeq++;
+  state.tribunalInFlight = false;
+  state.lastTribunal = null;
+  state.tribunalStatusState = null;
+  resetTribunalSummary();
   const pid = Number($("claimPolicySelect").value || 3);
   const evalBtn = $("btnEvaluateClaim");
   const prevFetchMode = state.fetchMode;
   if (pid === 3) {
-    if (evalBtn && !state.tribunalInFlight) {
+    if (evalBtn) {
       evalBtn.disabled = false;
       evalBtn.textContent = t("btn_evaluate");
     }
@@ -681,7 +688,7 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     applyClaimScenario(state.activeScenario || "injection", PRESETS.ampleforth.clause);
     if (prevFetchMode === "live") setFetchMode("live");
   } else if (state.lastBoundPolicy && state.lastBoundPolicy.policyId === pid) {
-    if (evalBtn && !state.tribunalInFlight) {
+    if (evalBtn) {
       evalBtn.disabled = false;
       evalBtn.textContent = t("btn_evaluate");
     }
@@ -695,7 +702,7 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     const ensName = sess?.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = ensName;
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = pid >= 6;
-    if (evalBtn && !state.tribunalInFlight) {
+    if (evalBtn) {
       evalBtn.disabled = true;
       evalBtn.textContent = t("ens_resolving");
     }
@@ -1785,9 +1792,8 @@ function renderEnsView(data) {
 
   const stdBox = $("ensStandardsBox");
   const std = ensManifest?.ensv2Standards;
-  // Strictly reflect the ACTUALLY inspected ENS name (M1 / ENS #1 Bug Fix — never leak clausecover.eth proofs onto vitalik.eth or subnames!)
+  // Strictly reflect the ACTUALLY inspected ENS name (never leak clausecover.eth proofs onto vitalik.eth or subnames!)
   const liveVer = res.liveStandardsVerification || null;
-  const isProtocolName = res.ensName === "clausecover.eth" || res.ensName.endsWith(".clausecover.eth");
   const hasAnyAgentStd = Boolean(
     liveVer &&
       (liveVer.ensip25Count > 0 ||
@@ -1823,16 +1829,22 @@ function renderEnsView(data) {
       const e31Rails = liveVer?.ensip31?.valid
         ? `${esc(t("ens_std_31_live", { rails: liveVer.ensip31.rails.map((r) => `${r.chainName} ${r.asset}`).join(" + ") }))} · <code>${esc(prefHex)}</code>`
         : esc(t("ens_std_31_none"));
-      const a2aRaw = String(res.records?.["agent-endpoint[a2a]"] || "");
-      let a2aHref = "/.well-known/agent.json";
-      let a2aLabel = "/.well-known/agent.json";
-      try {
-        if (a2aRaw) {
-          const u = new URL(a2aRaw);
-          a2aHref = u.pathname || "/.well-known/agent.json";
-          a2aLabel = a2aHref;
-        }
-      } catch {}
+      const formatSafeEndpointLink = (rawUrl, fallbackPath, defaultLabel) => {
+        try {
+          if (rawUrl) {
+            const u = new URL(String(rawUrl));
+            if (u.protocol === "https:") {
+              if (u.origin === "https://clausecover.pages.dev" && /^\/(?!\/)/.test(u.pathname)) {
+                return { href: esc(u.pathname), label: u.pathname };
+              }
+              return { href: safeHttpsUrl(u.href), label: `${u.host}${u.pathname}` };
+            }
+          }
+        } catch {}
+        return { href: esc(fallbackPath), label: defaultLabel };
+      };
+      const mcpLink = formatSafeEndpointLink(res.records?.["agent-endpoint[mcp]"], "/api/mcp", "/api/mcp");
+      const a2aLink = formatSafeEndpointLink(res.records?.["agent-endpoint[a2a]"], "/.well-known/agent.json", "/.well-known/agent.json");
       const showEacProof = (res.ensName === "clausecover.eth" || res.ensName === "actuary.clausecover.eth") && std?.eacDelegation;
       const eacLiveTag = liveVer?.eacLive?.verified
         ? `Live <code>hasRoles</code> ✓ (${esc(liveVer.eacLive.scopedKey)}=true, ${esc(liveVer.eacLive.blockedKey)}=false)`
@@ -1848,7 +1860,7 @@ function renderEnsView(data) {
           ? [
               {
                 k: "ENSIP-26 (Live MCP & A2A)",
-                html: `<a href="/api/mcp" target="_blank" rel="noreferrer">/api/mcp (JSON-RPC 2.0) ↗</a> · <a href="${esc(a2aHref)}" target="_blank" rel="noreferrer">${esc(a2aLabel)} ↗</a>`
+                html: `<a href="${mcpLink.href}" target="_blank" rel="noreferrer">${esc(mcpLink.label)} (JSON-RPC 2.0) ↗</a> · <a href="${a2aLink.href}" target="_blank" rel="noreferrer">${esc(a2aLink.label)} ↗</a>`
               }
             ]
           : []),
@@ -1937,18 +1949,24 @@ async function loadEnsRoot(ensName = "clausecover.eth") {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
     if (seq !== ensReqSeq) return; // Discard stale ENSv2 lookup if user queried another name (H8)
-    // Preserve agent directory across custom lookups
-    if (!data.agentDirectory?.length && state.lastEnsData?.agentDirectory?.length) {
-      data.agentDirectory = state.lastEnsData.agentDirectory;
+    if (data.agentDirectory?.length) {
+      state.cachedAgentDirectory = data.agentDirectory;
+    } else if (state.cachedAgentDirectory?.length) {
+      data.agentDirectory = state.cachedAgentDirectory;
     }
     state.lastEnsData = data;
     renderEnsView(data);
   } catch (err) {
     if (seq !== ensReqSeq) return;
+    state.lastEnsData = null;
     $("ensStatusTag").removeAttribute("data-i18n");
     $("ensStatusTag").textContent = t("ens_err_badge");
     $("ensStatusTag").className = "stamp stamp-vermilion";
     $("ensRecordsBox").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;
+    if ($("ensStandardsBox")) {
+      $("ensStandardsBox").removeAttribute("data-i18n");
+      $("ensStandardsBox").innerHTML = `<div class="kv-row"><span class="kv-key">${esc(cleanName)}</span><span class="kv-val status-error">${esc(err.message)}</span></div>`;
+    }
   }
 }
 

@@ -40,12 +40,12 @@ export const TRIBUNAL_LABS = [
 
 const StrictBoolFromLlm = z.preprocess((v) => {
   if (typeof v === "boolean") return v;
-  if (v === 1 || v === "1") return true;
-  if (v === 0 || v === "0") return false;
+  if (v === 1) return true;
+  if (v === 0) return false;
   if (typeof v === "string") {
     const low = v.trim().toLowerCase();
-    if (low === "true") return true;
-    if (low === "false") return false;
+    if (low === "true" || low === "1") return true;
+    if (low === "false" || low === "0") return false;
   }
   return v;
 }, z.boolean());

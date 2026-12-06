@@ -100,6 +100,22 @@ async function relayV4TriggeredQuorum({ sepDep, sepPub, sepWal, evidenceHash, hc
   return { skipped: false, txHash, gasUsed: rcpt.gasUsed.toString() };
 }
 
+async function readHederaWithRetry(fn, label = "hedera-read", attempts = 3) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts) {
+        console.warn(`${label} transient error (attempt ${i}/${attempts}):`, String(e?.message || e).slice(0, 120));
+        await new Promise((r) => setTimeout(r, 1500 * i));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const hedDep = JSON.parse(fs.readFileSync(path.join(ROOT, "deployments/hedera-testnet.json"), "utf8"));
@@ -150,31 +166,36 @@ async function main() {
 
   let snap = null;
   if (dryRun || polStatus === 1) {
-    const maxSnapPolls = dryRun ? 1 : 28; // Up to ~11.5 min waiting for Snapshot scores_state="final"
+    const maxSnapPolls = dryRun ? 1 : 64; // Up to ~26 min waiting for Snapshot scores_state="final" (bounded by expiry - 120s)
     for (let attempt = 1; attempt <= maxSnapPolls; attempt++) {
       console.log(`Fetching live Snapshot GraphQL proposal (attempt ${attempt}/${maxSnapPolls}):`, FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-      snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-      const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
-      console.log(
-        "Snapshot state:",
-        snap.proposal.state,
-        "| scores_state:",
-        snap.proposal.scores_state || "unknown",
-        "| votes:",
-        snap.proposal.votes,
-        "| scores_total:",
-        snap.proposal.scores_total,
-        "| end:",
-        snapEndIso
-      );
-      if (dryRun) break;
-      const stLow = String(snap?.proposal?.state || "").toLowerCase();
-      const scLow = String(snap?.proposal?.scores_state || "").toLowerCase();
-      const hasScores = Number(snap?.proposal?.scores_total || 0) > 0;
-      const isFinalized = stLow === "closed" && (!scLow || scLow === "final") && hasScores;
-      if (isFinalized) break;
+      try {
+        snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
+        const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
+        console.log(
+          "Snapshot state:",
+          snap.proposal.state,
+          "| scores_state:",
+          snap.proposal.scores_state || "unknown",
+          "| votes:",
+          snap.proposal.votes,
+          "| scores_total:",
+          snap.proposal.scores_total,
+          "| end:",
+          snapEndIso
+        );
+        if (dryRun) break;
+        const stLow = String(snap?.proposal?.state || "").toLowerCase();
+        const scLow = String(snap?.proposal?.scores_state || "").toLowerCase();
+        const hasScores = Number(snap?.proposal?.scores_total || 0) > 0;
+        const isFinalized = stLow === "closed" && (!scLow || scLow === "final") && hasScores;
+        if (isFinalized) break;
+      } catch (snapErr) {
+        if (dryRun) throw snapErr;
+        console.warn(`Snapshot GraphQL transient error on poll #${attempt} (retrying in 25s):`, String(snapErr?.message || snapErr).slice(0, 140));
+      }
       const nowLoop = Math.floor(Date.now() / 1000);
-      if (nowLoop >= Number(onchainPol.expiry) - 90) {
+      if (nowLoop >= Number(onchainPol.expiry) - 120) {
         console.warn("Approaching Policy #3 expiry; stopping Snapshot finalization poll.");
         break;
       }
@@ -303,12 +324,16 @@ async function main() {
       // Phase 1: Record lab attestations with failover across all approving labs until >= 2 recorded
       const attestedLabs = [];
       for (const sl of allApprovingLabs) {
-        const curPol = await hedPub.readContract({
-          address: hedDep.policyVault.evmAddress,
-          abi: POLICY_VAULT_V2_ABI,
-          functionName: "getPolicy",
-          args: [3n]
-        });
+        const curPol = await readHederaWithRetry(
+          () =>
+            hedPub.readContract({
+              address: hedDep.policyVault.evmAddress,
+              abi: POLICY_VAULT_V2_ABI,
+              functionName: "getPolicy",
+              args: [3n]
+            }),
+          `getPolicy(3) before ${sl.name}`
+        );
         if (Number(curPol.status) === 2) {
           paidOut = true;
           break;
@@ -318,22 +343,26 @@ async function main() {
           break;
         }
         const labAcct = privateKeyToAccount(labKeys[sl.index]);
-        const existingAtt = await hedPub.readContract({
-          address: hedDep.policyVault.evmAddress,
-          abi: POLICY_VAULT_V2_ABI,
-          functionName: "getAttestation",
-          args: [3n, labAcct.address]
-        });
-        if (existingAtt?.submitted && existingAtt?.triggered) {
-          console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
-          attestedLabs.push(sl);
-          continue;
-        }
         try {
+          const existingAtt = await readHederaWithRetry(
+            () =>
+              hedPub.readContract({
+                address: hedDep.policyVault.evmAddress,
+                abi: POLICY_VAULT_V2_ABI,
+                functionName: "getAttestation",
+                args: [3n, labAcct.address]
+              }),
+            `getAttestation(${sl.name})`
+          );
+          if (existingAtt?.submitted && existingAtt?.triggered) {
+            console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
+            attestedLabs.push(sl);
+            continue;
+          }
           const wLab = createWalletClient({
             account: labAcct,
             chain: HEDERA_TESTNET_CHAIN,
-            transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
+            transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 12_000 })
           });
           const attTx = await wLab.writeContract({
             address: hedDep.policyVault.evmAddress,
@@ -357,12 +386,16 @@ async function main() {
       // If Hashio transiently failed in Phase 1 and triggerAttestations < 2, NEVER submit native ScheduleSign
       // (which would trigger PolicyVaultV2.executePayout -> QuorumNotRecorded() and permanently brick 0.0.11743019!).
       if (!paidOut) {
-        const postAttPol = await hedPub.readContract({
-          address: hedDep.policyVault.evmAddress,
-          abi: POLICY_VAULT_V2_ABI,
-          functionName: "getPolicy",
-          args: [3n]
-        });
+        const postAttPol = await readHederaWithRetry(
+          () =>
+            hedPub.readContract({
+              address: hedDep.policyVault.evmAddress,
+              abi: POLICY_VAULT_V2_ABI,
+              functionName: "getPolicy",
+              args: [3n]
+            }),
+          "postAttPol getPolicy(3)"
+        );
         const postStatus = Number(postAttPol.status);
         const postCount = Number(postAttPol.triggerAttestations);
         if (postStatus === 2) {
@@ -433,7 +466,9 @@ async function main() {
     const sepWal = createWalletClient({ account: depAcct, chain: sepolia, transport: sepTransport });
 
     // 1. Relay live 2-of-3 EIP-712 TRIGGERED (1.50%) surge to Sepolia Uniswap v4 ClauseCoverHook (transitions CALM/ELEVATED -> TRIGGERED)
+    let nextSepNonce = null;
     try {
+      const preNonce = await sepPub.getTransactionCount({ address: depAcct.address, blockTag: "pending" });
       const relay = await relayV4TriggeredQuorum({
         sepDep,
         sepPub,
@@ -443,6 +478,7 @@ async function main() {
         signerKeys: relaySignerKeys,
         expectedClauseHash: clauseHash
       });
+      if (!relay.skipped) nextSepNonce = preNonce + 1;
       console.log("Relayed Sepolia Uniswap v4 TRIGGERED surge:", relay);
     } catch (e) {
       console.warn("Sepolia v4 surge relay warning:", e.message);
@@ -457,11 +493,14 @@ async function main() {
       if (curEns?.records?.["policy.status"] === "PAID_OUT") {
         console.log("policy-3.clausecover.eth policy.status is ALREADY PAID_OUT; skipping duplicate setText.");
       } else {
+        const freshNonce = await sepPub.getTransactionCount({ address: depAcct.address, blockTag: "pending" });
+        const txNonce = nextSepNonce !== null ? Math.max(freshNonce, nextSepNonce) : freshNonce;
         const tx = await sepWal.writeContract({
           address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
           abi: RESOLVER_SET_TEXT_ABI,
           functionName: "setText",
-          args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
+          args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"],
+          nonce: txNonce
         });
         const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx, pollingInterval: 6_000 });
         if (rcpt.status !== "success") throw new Error(`setText reverted (tx=${tx})`);

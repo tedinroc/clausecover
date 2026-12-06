@@ -507,7 +507,7 @@ const server = http.createServer(async (req, res) => {
       const id = rpc.id ?? null;
       const method = rpc.method;
       const manifest = buildMcpManifest(appBaseUrl);
-      if (method === "notifications/initialized" || method === "notifications/cancelled") {
+      if (method.startsWith("notifications/")) {
         if (rpc.id === undefined) {
           res.writeHead(202, { "Access-Control-Allow-Origin": "*", Vary: "Origin" });
           return res.end();
@@ -754,7 +754,7 @@ const server = http.createServer(async (req, res) => {
           clauseHash: p5Meta.clauseHash,
           payoutHbar: p5Meta.payoutHbar,
           premiumHbar: p5Meta.premiumHbar,
-          winningDesk: "EventDesk Contrarian",
+          winningDesk: "QuantDesk Pricer",
           settlementRail: "HEDERA_V2_NESTED_KEYLIST_ACTIVE",
           ensExplorerUrl: "https://explorer.ens.domains/policy-5.clausecover.eth"
         });
@@ -812,7 +812,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: "Invalid ENS name format" });
       }
       const network = url.searchParams.get("network") || "auto";
-      const clients = createEnsClients();
+      const clients = createEnsClients(process.env.SEPOLIA_RPC_URL);
       const [resolved, agentDirectory] = await Promise.all([
         resolveEnsPolicyRoot(ensName, network, clients, {
           registrationResolver: (deskId) => buildLocalAgentRegistrationJson(deskId, hederaDep, appBaseUrl)
@@ -850,7 +850,7 @@ const server = http.createServer(async (req, res) => {
       const [snap, saucer, ensOverrides] = await Promise.all([
         snapshotProposalId ? fetchSnapshotProposal(snapshotProposalId).catch(() => null) : Promise.resolve(null),
         fetchSaucerSwapV2Telemetry().catch(() => null),
-        resolveUnderwriterEnsOverrides().catch(() => null)
+        resolveUnderwriterEnsOverrides(sepoliaPublicClient).catch(() => null)
       ]);
       const contextParts = [];
       if (snap?.canonicalText) contextParts.push(snap.canonicalText);
