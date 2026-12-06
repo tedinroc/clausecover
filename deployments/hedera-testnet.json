@@ -217,7 +217,11 @@
       "txHash": "0xcbb7771234a94264925283b60439e92a8d448cf29a072ccf75afebea9cc88d6e",
       "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0xcbb7771234a94264925283b60439e92a8d448cf29a072ccf75afebea9cc88d6e",
       "hcsSequence": 17,
-      "hcsTxId": "0.0.11694773@1796515591.883454541"
+      "hcsTxId": "0.0.11694773@1796515591.883454541",
+      "priorHedgeTxHashes": [
+        "0x445651895e228891904fa1e335920daeeae8151cfd4168fbe202621a19ba4b28",
+        "0xe15db868260730f6fa4b7aade37b68c924a3d8991fec645a81807a75228d62a4"
+      ]
     },
     "unwindSellProof": {
       "action": "DE_RISK_UNWIND",

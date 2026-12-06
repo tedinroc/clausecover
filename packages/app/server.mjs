@@ -236,7 +236,11 @@ sepoliaRpcList.push(
   viemHttp("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
 );
 const sepoliaTransport = fallback(sepoliaRpcList);
-const sepoliaPublicClient = createPublicClient({ chain: sepolia, transport: sepoliaTransport });
+const sepoliaPublicClient = createPublicClient({
+  chain: sepolia,
+  batch: { multicall: { batchSize: 4096, wait: 16 } },
+  transport: sepoliaTransport
+});
 
 function sendJson(res, status, data, req = null) {
   const effectiveReq = req || res._req;
@@ -495,8 +499,10 @@ const server = http.createServer(async (req, res) => {
         const st = parseErr.statusCode === 413 ? 413 : 400;
         return sendJson(res, st, { jsonrpc: "2.0", id: null, error: { code: st === 413 ? -32600 : -32700, message: parseErr.message } });
       }
-      if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string") {
-        return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } });
+      const validRpcId =
+        rpc && (rpc.id === undefined || rpc.id === null || typeof rpc.id === "string" || (typeof rpc.id === "number" && Number.isFinite(rpc.id)));
+      if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" || !validRpcId) {
+        return sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } });
       }
       const id = rpc.id ?? null;
       const method = rpc.method;
@@ -519,15 +525,19 @@ const server = http.createServer(async (req, res) => {
       if (method === "tools/list") return sendJson(res, 200, { jsonrpc: "2.0", id, result: { tools: manifest.tools } });
       if (method === "tools/call") {
         const toolName = rpc?.params?.name;
-        const args =
-          rpc?.params?.arguments && typeof rpc.params.arguments === "object" && !Array.isArray(rpc.params.arguments)
-            ? rpc.params.arguments
-            : {};
+        const rawArgs = rpc?.params?.arguments;
+        if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {
+          return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Tool arguments must be a JSON object" } });
+        }
+        const args = rawArgs || {};
         if (typeof toolName !== "string") {
           return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Tool name must be a string" } });
         }
         try {
           if (toolName === "resolve_ens_agent") {
+            if (!allowLlmForIp(clientIp)) {
+              return sendJson(res, 429, { jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } });
+            }
             if (args.name !== undefined && typeof args.name !== "string") {
               return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name type" } });
             }
@@ -535,12 +545,15 @@ const server = http.createServer(async (req, res) => {
             if (!ENS_NAME_RE.test(target) || target.length > 253) {
               return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } });
             }
-            const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients(), {
+            const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients(process.env.SEPOLIA_RPC_URL), {
               registrationResolver: (deskId) => buildLocalAgentRegistrationJson(deskId, hederaDep, appBaseUrl)
             });
             return sendJson(res, 200, { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(resolved) }] } });
           }
           if (toolName === "get_vault_status") {
+            if (!allowLlmForIp(clientIp)) {
+              return sendJson(res, 429, { jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } });
+            }
             const vaultEvm = hederaDep.policyVault.evmAddress;
             const uwEvm = hederaDep.actors.underwriter.evmAddress;
             const [gasTank, uwStats, hookLive] = await Promise.all([
@@ -562,20 +575,27 @@ const server = http.createServer(async (req, res) => {
             if (!check.success) {
               return sendJson(res, 400, { jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } });
             }
-            const [ensOverrides, saucer] = await Promise.all([
-              resolveUnderwriterEnsOverrides().catch(() => null),
-              fetchSaucerSwapV2Telemetry().catch(() => null)
+            const snapId = check.data.snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(check.data.snapshotProposalId)
+              ? check.data.snapshotProposalId
+              : null;
+            const [ensOverrides, saucer, snapLive] = await Promise.all([
+              resolveUnderwriterEnsOverrides(createEnsClients(process.env.SEPOLIA_RPC_URL).sepoliaClient).catch(() => null),
+              fetchSaucerSwapV2Telemetry().catch(() => null),
+              snapId ? fetchSnapshotProposal(snapId).catch(() => null) : Promise.resolve(null)
             ]);
             const canonicalObj = buildCanonicalClauseObject({
               clauseText: check.data.clauseText,
               allowedDomains: check.data.allowedDomains
             });
+            const liveParts = [];
+            if (saucer?.canonicalSummary) liveParts.push(`Live Hedera SaucerSwap V2 Telemetry:\n${saucer.canonicalSummary}`);
+            if (snapLive?.canonicalText) liveParts.push(`Live Snapshot Governance Feed:\n${snapLive.canonicalText}`);
             const rfq = await runUnderwriterRfq({
               clauseText: canonicalObj.clauseText,
               payoutHbar: check.data.payoutHbar,
               durationSec: check.data.durationSec,
               allowedDomains: canonicalObj.allowedDomains,
-              liveContextText: saucer?.canonicalSummary || "",
+              liveContextText: liveParts.join("\n\n"),
               ensOverrides,
               apiKey: process.env.OPENCODE_GO_API_KEY
             });
@@ -722,6 +742,24 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
+      const localSessions = loadSessionPolicies();
+      const mergedSessions = [...localSessions];
+      if (hederaDep?.policy5_judging_active_depeg && !mergedSessions.some((x) => Number(x.policyId) === 5)) {
+        const p5Meta = hederaDep.policy5_judging_active_depeg;
+        const p5Live = (vaultLive?.policies || []).find((x) => Number(x.id) === 5);
+        mergedSessions.push({
+          policyId: 5,
+          status: p5Live?.status || "ACTIVE",
+          ensPolicyName: "policy-5.clausecover.eth",
+          clauseHash: p5Meta.clauseHash,
+          payoutHbar: p5Meta.payoutHbar,
+          premiumHbar: p5Meta.premiumHbar,
+          winningDesk: "EventDesk Contrarian",
+          settlementRail: "HEDERA_V2_NESTED_KEYLIST_ACTIVE",
+          ensExplorerUrl: "https://explorer.ens.domains/policy-5.clausecover.eth"
+        });
+      }
+
       return sendJson(res, 200, {
         ok: true,
         service: "ClauseCover Local Full-Stack Engine",
@@ -737,7 +775,7 @@ const server = http.createServer(async (req, res) => {
         underwriterDesks: UNDERWRITER_DESKS,
         tribunalLabs: TRIBUNAL_LABS,
         presetClauses: DEFAULT_PRESET_CLAUSES,
-        sessionPolicies: loadSessionPolicies()
+        sessionPolicies: mergedSessions
       });
     }
 
@@ -1105,31 +1143,50 @@ const server = http.createServer(async (req, res) => {
                 normalizePrivateKey(process.env.LAB_B_PRIVATE_KEY),
                 normalizePrivateKey(process.env.LAB_C_PRIVATE_KEY)
               ];
-              const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
+              const allApprovingLabs = evaluation.labs.filter((l) => l.willSignSchedule);
               const scheduleSigns = [];
-              for (const sl of signingLabs) {
-                const labAcct = privateKeyToAccount(labKeys[sl.index]);
-                const prevAtt = await hederaPublicClient.readContract({
-                  address: vaultEvm,
-                  abi: POLICY_VAULT_ABI,
-                  functionName: "getAttestation",
-                  args: [BigInt(policyId), labAcct.address]
-                });
-                let attTx = null;
-                if (!(prevAtt.submitted && prevAtt.triggered)) {
-                  const wLab = createWalletClient({ account: labAcct, chain: HEDERA_TESTNET_CHAIN, transport: viemHttp("https://testnet.hashio.io/api") });
-                  attTx = await wLab.writeContract({
+              let attestedCount = 0;
+              for (const sl of allApprovingLabs) {
+                if (attestedCount >= 2) break;
+                const key = labKeys[sl.index];
+                if (!key) continue;
+                try {
+                  const labAcct = privateKeyToAccount(key);
+                  const prevAtt = await hederaPublicClient.readContract({
                     address: vaultEvm,
                     abi: POLICY_VAULT_ABI,
-                    functionName: "recordLabAttestation",
-                    args: [BigInt(policyId), true, sl.evidenceHash, BigInt(hcsRecord.sequenceNumber)],
-                    gas: 350_000n
+                    functionName: "getAttestation",
+                    args: [BigInt(policyId), labAcct.address]
                   });
-                  const attRcpt = await hederaPublicClient.waitForTransactionReceipt({ hash: attTx });
-                  if (attRcpt.status !== "success") throw new Error(`Lab attestation reverted for ${sl.name}`);
+                  let attTx = null;
+                  if (!(prevAtt.submitted && prevAtt.triggered)) {
+                    const wLab = createWalletClient({ account: labAcct, chain: HEDERA_TESTNET_CHAIN, transport: viemHttp("https://testnet.hashio.io/api") });
+                    attTx = await wLab.writeContract({
+                      address: vaultEvm,
+                      abi: POLICY_VAULT_ABI,
+                      functionName: "recordLabAttestation",
+                      args: [BigInt(policyId), true, sl.evidenceHash, BigInt(hcsRecord.sequenceNumber)],
+                      gas: 350_000n
+                    });
+                    const attRcpt = await hederaPublicClient.waitForTransactionReceipt({ hash: attTx });
+                    if (attRcpt.status !== "success") throw new Error(`Lab attestation reverted for ${sl.name}`);
+                  }
+                  let sRes = null;
+                  try {
+                    sRes = await submitLabScheduleSign(hClient, sessionMatch.payoutSchedule.scheduleId, key);
+                  } catch (signErr) {
+                    const msg = String(signErr?.message || signErr);
+                    if (/NO_NEW_VALID_SIGNATURES|SCHEDULE_ALREADY_EXECUTED/i.test(msg)) {
+                      sRes = { skipped: true, reason: msg.slice(0, 80) };
+                    } else {
+                      throw signErr;
+                    }
+                  }
+                  scheduleSigns.push({ lab: sl.name, attestationTx: attTx, scheduleSign: sRes });
+                  attestedCount += 1;
+                } catch (labErr) {
+                  scheduleSigns.push({ lab: sl.name, error: sanitizeServerError(labErr) });
                 }
-                const sRes = await submitLabScheduleSign(hClient, sessionMatch.payoutSchedule.scheduleId, labKeys[sl.index]);
-                scheduleSigns.push({ lab: sl.name, attestationTx: attTx, scheduleSign: sRes });
               }
               let schedMirror = null;
               for (const waitMs of [3000, 4000, 5000]) {

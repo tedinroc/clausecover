@@ -32,8 +32,18 @@ const ERC20_APPROVE_ABI = parseAbi([
 
 const HedgeDecisionSchema = z.object({
   action: z.enum(["HEDGE", "HOLD", "DE_RISK_UNWIND"]),
-  hedge_hbar: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_HEDGE_HBAR).catch(0),
-  unwind_sauce: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_UNWIND_SAUCE).catch(0),
+  hedge_hbar: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .transform((n) => Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, n))
+    .catch(0),
+  unwind_sauce: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .transform((n) => Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, n))
+    .catch(0),
   slippage_bps: z.coerce.number().int().min(50).max(500).catch(200),
   risk_assessment: z.enum(["LOW", "ELEVATED", "HIGH"]).catch("ELEVATED"),
   reasoning: z.coerce
@@ -194,7 +204,7 @@ export async function runAutonomousTreasuryHedge({
   let llmRes = null;
   let decision = null;
   try {
-    llmRes = await callFrontierModel({
+    const primaryRes = await callFrontierModel({
       provider: "anthropic",
       systemPrompt,
       userPrompt,
@@ -202,11 +212,13 @@ export async function runAutonomousTreasuryHedge({
       apiKey,
       maxTokens: 1024
     });
-    const parsed = HedgeDecisionSchema.safeParse(llmRes.parsed);
-    if (parsed.success) decision = parsed.data;
+    const parsed = HedgeDecisionSchema.safeParse(primaryRes.parsed);
+    if (!parsed.success) throw new Error("Primary hedge schema validation failed");
+    llmRes = primaryRes;
+    decision = parsed.data;
   } catch {
     try {
-      llmRes = await callFrontierModel({
+      const backupRes = await callFrontierModel({
         provider: "openai",
         systemPrompt,
         userPrompt,
@@ -214,8 +226,11 @@ export async function runAutonomousTreasuryHedge({
         apiKey,
         maxTokens: 1024
       });
-      const parsed = HedgeDecisionSchema.safeParse(llmRes.parsed);
-      if (parsed.success) decision = parsed.data;
+      const parsed = HedgeDecisionSchema.safeParse(backupRes.parsed);
+      if (parsed.success) {
+        llmRes = backupRes;
+        decision = parsed.data;
+      }
     } catch {}
   }
 
@@ -444,12 +459,16 @@ export async function runAutonomousTreasuryHedge({
         }
 
         let actualSauceSpent = null;
+        let actualWhbarGained = null;
         if (portfolioBefore.ok) {
           for (let attempt = 0; attempt < 2; attempt++) {
             await new Promise((r) => setTimeout(r, attempt === 0 ? 2500 : 2000));
             const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
             if (portfolioAfter?.ok && portfolioAfter.sauceRaw < portfolioBefore.sauceRaw) {
               actualSauceSpent = Number(((portfolioBefore.sauceRaw - portfolioAfter.sauceRaw) / 1e6).toFixed(4));
+              if (portfolioAfter.whbarRaw > portfolioBefore.whbarRaw) {
+                actualWhbarGained = Number(((portfolioAfter.whbarRaw - portfolioBefore.whbarRaw) / 1e8).toFixed(4));
+              }
               break;
             }
           }
@@ -464,8 +483,9 @@ export async function runAutonomousTreasuryHedge({
           amountInSauce: cappedSauce.toFixed(4),
           actualSauceSpent: actualSauceSpent !== null ? actualSauceSpent.toFixed(4) : cappedSauce.toFixed(4),
           expectedWhbarOut: simWhbarOut.toFixed(4),
-          actualWhbarOut: simWhbarOut.toFixed(4),
+          actualWhbarOut: actualWhbarGained !== null ? actualWhbarGained.toFixed(4) : simWhbarOut.toFixed(4),
           actualSauceVerifiedOnMirror: actualSauceSpent !== null,
+          actualWhbarVerifiedOnMirror: actualWhbarGained !== null,
           minWhbarOut: (Number(minOut) / 1e8).toFixed(4),
           slippageBps: Number(slip),
           approveTxHash,

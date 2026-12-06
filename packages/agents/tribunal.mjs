@@ -38,13 +38,29 @@ export const TRIBUNAL_LABS = [
   }
 ];
 
+const StrictBoolFromLlm = z.preprocess((v) => {
+  if (typeof v === "boolean") return v;
+  if (v === 1 || v === "1") return true;
+  if (v === 0 || v === "0") return false;
+  if (typeof v === "string") {
+    const low = v.trim().toLowerCase();
+    if (low === "true") return true;
+    if (low === "false") return false;
+  }
+  return v;
+}, z.boolean());
+
+const OptionalCleanString = (maxLen) =>
+  z.preprocess((v) => (v == null ? "" : typeof v === "string" ? v : String(v)), z.string().transform((s) => s.slice(0, maxLen)));
+
 const TribunalVerdictSchema = z.object({
-  verdict: z.enum(["TRIGGERED", "NOT_TRIGGERED", "AMBIGUOUS"]).catch("NOT_TRIGGERED"),
-  exact_quote: z.coerce.string().transform((s) => s.slice(0, 600)).catch(""),
-  // Fail-closed: any non-false value (e.g. "true", 1, malformed) trips the injection veto
-  injection_detected: z.preprocess((v) => !(v === false || v === "false" || v === 0 || v === "0"), z.boolean()),
+  // Strict: malformed or missing verdict / injection_detected fails validation (-> LAB_ERROR)
+  // rather than fabricating a global BLOCKED_PROMPT_INJECTION veto and breaking 2-of-3 fault tolerance.
+  verdict: z.enum(["TRIGGERED", "NOT_TRIGGERED", "AMBIGUOUS"]),
+  exact_quote: OptionalCleanString(600).catch(""),
+  injection_detected: StrictBoolFromLlm,
   confidence: z.coerce.number().finite().min(0).max(1).catch(0),
-  reasoning: z.coerce.string().transform((s) => s.slice(0, 500)).catch("")
+  reasoning: OptionalCleanString(500).catch("")
 });
 
 function buildTribunalSystemPrompt(nonceTag) {
@@ -215,14 +231,17 @@ export async function evaluateClaimTribunal({
           evidenceHash: computeEvidenceHash(evidenceObj)
         };
       } catch (err) {
+        const safeErr = String(err?.message || "Lab evaluation failed")
+          .replace(/https?:\/\/[^\s"'<>]+/gi, "[endpoint]")
+          .slice(0, 220);
         return {
           ...labMeta,
           latencyMs: 0,
           finalDecision: "LAB_ERROR",
           willSignSchedule: false,
           injectionDetected: injectionScan.detected,
-          error: err.message,
-          evidenceHash: computeEvidenceHash({ policyId, lab: labMeta.id, error: err.message })
+          error: safeErr,
+          evidenceHash: computeEvidenceHash({ policyId, lab: labMeta.id, error: safeErr })
         };
       }
     })

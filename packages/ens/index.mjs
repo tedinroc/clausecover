@@ -4,6 +4,8 @@ import {
   http,
   fallback,
   namehash,
+  keccak256,
+  toBytes,
   parseAbi,
   parseAbiParameters,
   encodeFunctionData,
@@ -56,7 +58,8 @@ const RESOLVER_ABI = parseAbi([
 ]);
 
 const USER_REGISTRY_ABI = parseAbi([
-  "function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expires) external returns (uint256 tokenId)"
+  "function register(string label, address owner, address registry, address resolver, uint256 roleBitmap, uint64 expires) external returns (uint256 tokenId)",
+  "function getExpiry(uint256 tokenId) view returns (uint64)"
 ]);
 
 const UNIVERSAL_RESOLVER_ABI = parseAbi([
@@ -333,23 +336,28 @@ export function dnsEncode(name) {
  * Creates Multicall3-batched, multi-RPC-fallback clients so resolving 14 root records + 42 subname records
  * packs into 1–2 RPC calls instead of 56 concurrent HTTP requests (eliminating public RPC rate limits).
  */
-export function createEnsClients() {
+export function createEnsClients(sepoliaRpcUrl = null) {
+  const sepTransports = [];
+  if (sepoliaRpcUrl && /^https:\/\//i.test(String(sepoliaRpcUrl))) {
+    sepTransports.push(http(String(sepoliaRpcUrl), { retryCount: 1, timeout: 8_000 }));
+  }
+  sepTransports.push(
+    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+    http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
+  );
   return {
     mainnetClient: createPublicClient({
       chain: mainnet,
       batch: { multicall: { batchSize: 4096, wait: 16 } },
       transport: fallback([
-        http("https://ethereum-rpc.publicnode.com", { retryCount: 2 }),
-        http("https://eth.drpc.org", { retryCount: 2 })
+        http("https://ethereum-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+        http("https://mainnet.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
       ])
     }),
     sepoliaClient: createPublicClient({
       chain: sepolia,
       batch: { multicall: { batchSize: 4096, wait: 16 } },
-      transport: fallback([
-        http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
-        http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
-      ])
+      transport: fallback(sepTransports)
     })
   };
 }
@@ -927,9 +935,18 @@ export async function mintPolicySubnameOnSepolia({
     const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx, pollingInterval: 6_000 });
     if (regRcpt.status !== "success") throw new Error(`ENSv2 subname register reverted for ${fullName}`);
   } catch (e) {
-    // Always verify actual on-chain registration state (including partial mints where resolver is already bound)
-    const existing = await resolveSepoliaEnsv2Name(fullName, ["policy.id"], publicClient).catch(() => null);
-    const alreadyExists = Boolean(existing?.registered || (existing?.resolver && existing.resolver !== ZERO_ADDR));
+    // Query UserRegistry.getExpiry(labelHash) directly — UniversalResolver walks up to the parent
+    // wildcard resolver for unregistered subnames, so resolver !== ZERO_ADDR is NOT proof of registration!
+    const labelTokenId = BigInt(keccak256(toBytes(label)));
+    const regExpiry = await publicClient
+      .readContract({
+        address: SEPOLIA_ENSV2_CONTRACTS.userRegistry,
+        abi: USER_REGISTRY_ABI,
+        functionName: "getExpiry",
+        args: [labelTokenId]
+      })
+      .catch(() => 0n);
+    const alreadyExists = regExpiry > BigInt(Math.floor(Date.now() / 1000));
     if (!alreadyExists) throw e;
   }
 

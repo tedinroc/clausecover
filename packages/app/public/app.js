@@ -15,6 +15,7 @@ const state = {
   activePreset: "depeg",
   rfqStatusState: null, // { type: "done"|"adverse"|"declined"|"bind_done"|"error", params }
   tribunalStatusState: null,
+  tribunalInFlight: false,
   v4InFlight: false,
   sessionV4Swaps: 0,
   sessionV4Surged: 0,
@@ -23,6 +24,7 @@ const state = {
 let rfqReqSeq = 0;
 let rfqStopTimer = null;
 let policyReqSeq = 0;
+let tribunalReqSeq = 0;
 let ensReqSeq = 0;
 
 function safeStorageGet(key) {
@@ -271,7 +273,14 @@ function applyTranslations(lang) {
   renderTribunalStatusLine();
   if (state.lastRfq) renderQuotes(state.lastRfq);
   if (state.lastBoundPolicy) renderBindSlip(state.lastBoundPolicy);
-  if (state.lastTribunal) renderTribunalResult(state.lastTribunal);
+  if (state.lastTribunal) {
+    renderTribunalResult(state.lastTribunal);
+  } else if (state.tribunalStatusState?.type === "error") {
+    resetTribunalSummary(state.tribunalStatusState.err);
+    $("tribunalLabsContainer").innerHTML = `<div class="ledger-empty status-error">${esc(t("status_trib_error", { err: state.tribunalStatusState.err }))}</div>`;
+  } else if (!state.tribunalInFlight) {
+    resetTribunalSummary();
+  }
   if (state.status) {
     renderV4Section(state.status);
     renderProofs(state.status);
@@ -536,8 +545,11 @@ function setFetchMode(mode) {
     let curHost = "";
     try { curHost = curUrl ? new URL(curUrl).hostname.toLowerCase() : ""; } catch {}
     const hostAllowed = curHost && allowed.some((d) => curHost === d || curHost.endsWith("." + d));
+    const hasSnapPropInUrl = /\/proposal\/(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})(?=[/?#]|$)/.test(curUrl);
     if (isSnap || !curUrl) {
-      $("claimSourceUrl").value = "https://hub.snapshot.org/graphql";
+      if (!(hostAllowed && hasSnapPropInUrl)) {
+        $("claimSourceUrl").value = "https://hub.snapshot.org/graphql";
+      }
     } else if (
       isDepeg &&
       (!hostAllowed || curUrl.includes("defillama.com/stablecoins") || curUrl.includes("stablecoins.llama.fi/stablecoins"))
@@ -657,8 +669,9 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
   const seq = ++policyReqSeq;
   const pid = Number($("claimPolicySelect").value || 3);
   const evalBtn = $("btnEvaluateClaim");
+  const prevFetchMode = state.fetchMode;
   if (pid === 3) {
-    if (evalBtn) {
+    if (evalBtn && !state.tribunalInFlight) {
       evalBtn.disabled = false;
       evalBtn.textContent = t("btn_evaluate");
     }
@@ -666,8 +679,9 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = "policy-3.clausecover.eth";
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = false;
     applyClaimScenario(state.activeScenario || "injection", PRESETS.ampleforth.clause);
+    if (prevFetchMode === "live") setFetchMode("live");
   } else if (state.lastBoundPolicy && state.lastBoundPolicy.policyId === pid) {
-    if (evalBtn) {
+    if (evalBtn && !state.tribunalInFlight) {
       evalBtn.disabled = false;
       evalBtn.textContent = t("btn_evaluate");
     }
@@ -675,17 +689,19 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = state.lastBoundPolicy.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = true;
     applyClaimScenario("valid", state.lastBoundPolicy.clauseText);
+    if (prevFetchMode === "live") setFetchMode("live");
   } else {
     const sess = (state.status?.sessionPolicies || []).find((x) => x.policyId === pid);
     const ensName = sess?.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = ensName;
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = pid >= 6;
-    if (evalBtn) {
+    if (evalBtn && !state.tribunalInFlight) {
       evalBtn.disabled = true;
       evalBtn.textContent = t("ens_resolving");
     }
     try {
       const r = await fetch(`/api/ens/resolve?name=${encodeURIComponent(ensName)}&network=sepolia`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       if (seq !== policyReqSeq) return; // Discard stale ENSv2 fetch if user switched policies (H8)
       const rec = d?.resolved?.records || {};
@@ -699,10 +715,18 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
             if (sess) sess.allowedDomains = parsedDomains;
           }
         }
+        const desiredMode = state.fetchMode;
         applyClaimScenario("valid", rec["policy.clause"]);
+        if (desiredMode === "live") setFetchMode("live");
+      } else {
+        setStatusLine($("tribunalStatus"), t("ens_hydrate_warn", { name: ensName }), true);
       }
-    } catch {} finally {
-      if (seq === policyReqSeq && evalBtn) {
+    } catch {
+      if (seq === policyReqSeq) {
+        setStatusLine($("tribunalStatus"), t("ens_hydrate_warn", { name: ensName }), true);
+      }
+    } finally {
+      if (seq === policyReqSeq && evalBtn && !state.tribunalInFlight) {
         evalBtn.disabled = false;
         evalBtn.textContent = t("btn_evaluate");
       }
@@ -1206,6 +1230,10 @@ function resetTribunalSummary(errorMsg = null) {
   const badge = $("quorumBadge");
   const headline = $("rulingHeadline");
   if (!summary || !badge || !headline) return;
+  badge.removeAttribute("data-i18n");
+  headline.removeAttribute("data-i18n");
+  $("gate01").removeAttribute("data-i18n");
+  $("gate02").removeAttribute("data-i18n");
   const oldProofEl = summary.querySelector(".live-fetch-proof");
   if (oldProofEl) oldProofEl.remove();
   if (errorMsg) {
@@ -1230,6 +1258,7 @@ function resetTribunalSummary(errorMsg = null) {
 }
 
 $("btnEvaluateClaim").addEventListener("click", async () => {
+  if (state.tribunalInFlight) return;
   const btn = $("btnEvaluateClaim");
   const statusEl = $("tribunalStatus");
   const policyId = Number($("claimPolicySelect").value || 3);
@@ -1241,12 +1270,23 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
   if (clauseText.length < 10) return setStatusLine(statusEl, t("status_validation_clause"), true);
   if (!sourceUrl) return setStatusLine(statusEl, t("status_validation_url"), true);
 
+  const reqSeq = ++tribunalReqSeq;
+  state.tribunalInFlight = true;
   btn.disabled = true;
   btn.textContent = t("btn_evaluate_busy");
   state.lastTribunal = null;
+  state.tribunalStatusState = null;
   resetTribunalSummary();
   const stopTimer = startElapsedTimer(statusEl, t("status_trib_busy"));
   $("tribunalLabsContainer").innerHTML = skeletonRows(3);
+
+  const clausePropMatch = clauseText.match(/\b(0x[a-fA-F0-9]{64})\b/);
+  const snapshotProposalId =
+    policyId === 3
+      ? "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6"
+      : allowedDomains.some((d) => d.includes("snapshot")) && clausePropMatch
+      ? clausePropMatch[1]
+      : null;
 
   try {
     const r = await fetch("/api/tribunal/evaluate", {
@@ -1259,13 +1299,14 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
         sourceUrl,
         rawSourceText,
         fetchMode: state.fetchMode,
-        snapshotProposalId: policyId === 3 ? "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6" : null,
+        snapshotProposalId,
         executeOnChain: $("chkExecutePayout").checked,
         relayV4Shield: $("chkRelayV4Shield").checked
       })
     });
     const data = await r.json();
     stopTimer();
+    if (reqSeq !== tribunalReqSeq) return;
     if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
 
     state.lastTribunal = data;
@@ -1288,14 +1329,18 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
     await loadHcsMessages();
   } catch (err) {
     stopTimer();
+    if (reqSeq !== tribunalReqSeq) return;
     state.lastTribunal = null;
     resetTribunalSummary(err.message);
     state.tribunalStatusState = { type: "error", err: err.message };
     renderTribunalStatusLine();
     $("tribunalLabsContainer").innerHTML = `<div class="ledger-empty status-error">${esc(t("status_trib_error", { err: err.message }))}</div>`;
   } finally {
-    btn.disabled = false;
-    btn.textContent = t("btn_evaluate");
+    if (reqSeq === tribunalReqSeq) {
+      state.tribunalInFlight = false;
+      btn.disabled = false;
+      btn.textContent = t("btn_evaluate");
+    }
   }
 });
 
@@ -1496,7 +1541,7 @@ function renderProofs(data) {
   const p3 = lp.policy3_flagship_ampleforth_live;
 
   const ercHtml = erc?.agents?.length
-    ? `Registry: <a href="${safeHttpsUrl(erc.hashscanRegistryUrl)}" target="_blank" rel="noreferrer">${esc(shortHex(erc.registryAddress, 10, 6))} ↗</a> · ` +
+    ? `${esc(t("proof_lbl_registry"))}: <a href="${safeHttpsUrl(erc.hashscanRegistryUrl)}" target="_blank" rel="noreferrer">${esc(shortHex(erc.registryAddress, 10, 6))} ↗</a> · ` +
       erc.agents
         .map((a) => `<a href="${safeHttpsUrl(a.hashscanTxUrl)}" target="_blank" rel="noreferrer">#${esc(a.agentId)} (${esc(a.deskId)}) ↗</a>`)
         .join(" · ")
@@ -1613,7 +1658,7 @@ function renderProofs(data) {
       </div>
       <div class="bid-meta">
         ENSv2: <a href="https://explorer.ens.domains/policy-3.clausecover.eth" target="_blank" rel="noreferrer">policy-3.clausecover.eth ↗</a> ·
-        Schedule: <a href="${safeHttpsUrl(p3.payoutSchedule.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p3.payoutSchedule.scheduleId)} ↗</a> ·
+        ${esc(t("proof_lbl_schedule"))}: <a href="${safeHttpsUrl(p3.payoutSchedule.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p3.payoutSchedule.scheduleId)} ↗</a> ·
         HCS <strong>#${esc(p3.hcsPreregistrationSeq)}</strong>
       </div>
       <p class="bid-rationale">${p3DescHtml}</p>
@@ -1635,12 +1680,12 @@ function renderProofs(data) {
           `<div class="bid-row is-winner">
             <div class="bid-top">
               <div class="bid-name">${esc(t("proof_05_title", { id: p5.policyId }))}</div>
-              <span class="stamp ${p5LiveStatus === "ACTIVE" ? "stamp-emerald" : "stamp-ochre"}">${esc(p5LiveStatus)} · DEC 14 UTC</span>
+              <span class="stamp ${p5LiveStatus === "ACTIVE" ? "stamp-emerald" : "stamp-ochre"}">${esc(p5LiveStatus === "ACTIVE" ? t("proof_05_badge_active") : p5LiveStatus)}</span>
             </div>
             <div class="bid-meta">
               ENSv2: <a href="https://explorer.ens.domains/policy-${esc(p5.policyId)}.clausecover.eth" target="_blank" rel="noreferrer">policy-${esc(p5.policyId)}.clausecover.eth ↗</a> ·
-              Trigger: <a href="${safeHttpsUrl(p5.triggerAccount?.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p5.triggerAccount?.accountId)} ↗</a> ·
-              Schedule: <a href="${safeHttpsUrl(p5.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p5.payoutScheduleId)} ↗</a> ·
+              ${esc(t("proof_lbl_trigger"))}: <a href="${safeHttpsUrl(p5.triggerAccount?.hashscanAccountUrl)}" target="_blank" rel="noreferrer">${esc(p5.triggerAccount?.accountId)} ↗</a> ·
+              ${esc(t("proof_lbl_schedule"))}: <a href="${safeHttpsUrl(p5.hashscanScheduleUrl)}" target="_blank" rel="noreferrer">${esc(p5.payoutScheduleId)} ↗</a> ·
               HCS <strong>#${esc(p5.hcsSequence)}</strong>
             </div>
             <p class="bid-rationale">${esc(t("proof_05_desc", { payout: p5.payoutHbar, expiry: p5.expiryUtc }))}</p>
@@ -1763,42 +1808,67 @@ function renderEnsView(data) {
     } else {
       const e25Count = typeof liveVer?.ensip25Count === "number" ? liveVer.ensip25Count : 0;
       const e25Rev = typeof liveVer?.ensip25ReverseVerifiedCount === "number" ? liveVer.ensip25ReverseVerifiedCount : 0;
+      const boundAgentIds = Array.isArray(liveVer?.ensip25Bindings)
+        ? liveVer.ensip25Bindings.map((b) => `#${b.agentId}`).filter(Boolean)
+        : [];
+      const agentIdLabel = boundAgentIds.length ? `ERC-8004 ${boundAgentIds.join("/")}` : "ERC-8004 Registry";
       const e25Text = liveVer?.ensip25Bidirectional
         ? t("ens_std_25_val", { n: e25Rev })
         : e25Count > 0
-        ? `${e25Count} forward ENSIP-25 key(s) on-chain (${e25Rev}/${e25Count} reverse verified)`
-        : "No ENSIP-25 agent-registration keys on this name";
+        ? `${e25Count} forward ENSIP-25 (${e25Rev}/${e25Count} reverse verified)`
+        : t("ens_std_25_none");
       const e28Live = liveVer?.ensip28?.totalCount
         ? t("ens_std_28_live", { v: liveVer.ensip28.verifiedCount, t: liveVer.ensip28.totalCount })
-        : "No ENSIP-28 operated-account consents on this name";
+        : t("ens_std_28_none");
       const e31Rails = liveVer?.ensip31?.valid
         ? `${esc(t("ens_std_31_live", { rails: liveVer.ensip31.rails.map((r) => `${r.chainName} ${r.asset}`).join(" + ") }))} · <code>${esc(prefHex)}</code>`
-        : "No ENSIP-31 payment-preference record on this name";
+        : esc(t("ens_std_31_none"));
+      const a2aRaw = String(res.records?.["agent-endpoint[a2a]"] || "");
+      let a2aHref = "/.well-known/agent.json";
+      let a2aLabel = "/.well-known/agent.json";
+      try {
+        if (a2aRaw) {
+          const u = new URL(a2aRaw);
+          a2aHref = u.pathname || "/.well-known/agent.json";
+          a2aLabel = a2aHref;
+        }
+      } catch {}
+      const showEacProof = (res.ensName === "clausecover.eth" || res.ensName === "actuary.clausecover.eth") && std?.eacDelegation;
       const eacLiveTag = liveVer?.eacLive?.verified
         ? `Live <code>hasRoles</code> ✓ (${esc(liveVer.eacLive.scopedKey)}=true, ${esc(liveVer.eacLive.blockedKey)}=false)`
         : esc(t("ens_std_eac_val"));
       const stdRows = [
         {
           k: "ENSIP-25 (ERC-7930 ↔ ERC-8004)",
-          html: `${esc(e25Text)} · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
+          html: e25Count > 0
+            ? `${esc(e25Text)} · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">${esc(agentIdLabel)} ↗</a>`
+            : esc(e25Text)
         },
         ...(liveVer?.ensip26LiveEndpoints
           ? [
               {
                 k: "ENSIP-26 (Live MCP & A2A)",
-                html: `<a href="/api/mcp" target="_blank" rel="noreferrer">/api/mcp (JSON-RPC 2.0) ↗</a> · <a href="/.well-known/agent.json" target="_blank" rel="noreferrer">/.well-known/agent.json ↗</a>`
+                html: `<a href="/api/mcp" target="_blank" rel="noreferrer">/api/mcp (JSON-RPC 2.0) ↗</a> · <a href="${esc(a2aHref)}" target="_blank" rel="noreferrer">${esc(a2aLabel)} ↗</a>`
               }
             ]
           : []),
-        {
-          k: "ENSIP-28 (Signed Consent)",
-          html: `${esc(e28Live)}${isProtocolName && std?.ensip26?.etherscanTxUrl ? ` · <a href="${safeHttpsUrl(std.ensip26.etherscanTxUrl)}" target="_blank" rel="noreferrer">Multicall Tx ↗</a>` : ""}`
-        },
-        {
-          k: "ENSIP-31 (Payment Prefs)",
-          html: e31Rails
-        },
-        ...(isProtocolName && std?.eacDelegation
+        ...(liveVer?.ensip28?.totalCount || res.ensName === "clausecover.eth"
+          ? [
+              {
+                k: "ENSIP-28 (Signed Consent)",
+                html: `${esc(e28Live)}${res.ensName === "clausecover.eth" && std?.ensip26?.etherscanTxUrl ? ` · <a href="${safeHttpsUrl(std.ensip26.etherscanTxUrl)}" target="_blank" rel="noreferrer">Multicall Tx ↗</a>` : ""}`
+              }
+            ]
+          : []),
+        ...(liveVer?.ensip31?.valid || res.ensName === "clausecover.eth"
+          ? [
+              {
+                k: "ENSIP-31 (Payment Prefs)",
+                html: e31Rails
+              }
+            ]
+          : []),
+        ...(showEacProof
           ? [
               {
                 k: "ENSv2 EAC Delegation",
@@ -1875,6 +1945,7 @@ async function loadEnsRoot(ensName = "clausecover.eth") {
     renderEnsView(data);
   } catch (err) {
     if (seq !== ensReqSeq) return;
+    $("ensStatusTag").removeAttribute("data-i18n");
     $("ensStatusTag").textContent = t("ens_err_badge");
     $("ensStatusTag").className = "stamp stamp-vermilion";
     $("ensRecordsBox").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;

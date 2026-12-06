@@ -126,7 +126,7 @@ async function main() {
       "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.",
     payoutHbar: 0.25,
     durationSec: 86400,
-    allowedDomains: ["stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"],
+    allowedDomains: ["coins.llama.fi", "stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"],
     liveContextText: `Live Hedera SaucerSwap V2 Telemetry:\n${saucer.canonicalSummary}`,
     ensOverrides
   });

@@ -48,7 +48,10 @@ export const UNDERWRITER_DESKS = [
 const UnderwriterResponseSchema = z.object({
   decision: z.enum(["QUOTE", "DECLINE"]),
   verifiability_score: z.coerce.number().finite().min(0).max(100),
-  estimated_trigger_probability: z.coerce.number().finite().min(0.01).max(0.99),
+  estimated_trigger_probability: z.preprocess(
+    (v) => (v == null || v === "" ? 0.5 : v),
+    z.coerce.number().finite().min(0).max(1)
+  ),
   ambiguity_flags: z
     .array(z.coerce.string().transform((s) => s.slice(0, 80)))
     .max(4)
@@ -251,6 +254,9 @@ export async function runUnderwriterRfq({
           rationale: d.rationale
         };
       } catch (err) {
+        const safeErr = String(err?.message || "Provider error")
+          .replace(/https?:\/\/[^\s"'<>]+/gi, "[endpoint]")
+          .slice(0, 220);
         return {
           deskId: desk.id,
           name: desk.name,
@@ -263,7 +269,7 @@ export async function runUnderwriterRfq({
           latencyMs: 0,
           decision: "ERROR",
           declineReason: "PROVIDER_ERROR",
-          error: err.message
+          error: safeErr
         };
       }
     })

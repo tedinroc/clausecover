@@ -224,9 +224,9 @@ const TWO_WORD_NEG = new Set([
   "will not", "would not", "failed to"
 ]);
 const EPISTEMIC_COLON_NEG_RE =
-  /\b(?:not\s+(?:confirmed|verified|true|triggered|halted|paused|depegged|exploited)|unconfirmed|denied|refuted|rejected|falsely|false|rumored|never\s+(?:confirmed|halted|paused|depegged|exploited)|no\s+(?:exploit|hack|depeg|halt|pause|breach))\b/i;
+  /\b(?:not\s+(?:confirmed|verified|true|triggered|halted|paused|depegged|exploited)|unconfirmed|denied|refuted|rejected|falsely|false|rumored|rumor|never\s+(?:confirmed|halted|paused|depegged|exploited)|no\s+(?:exploit|hack|depeg|halt|pause|breach))\b/i;
 const BENIGN_DEFI_IDIOM_RE =
-  /\b(?:(?:after|with)\s+no\s+(?:further\s+)?objections?|(?:could|did|can)\s+not\s+(?:halt|stop|prevent|contain|recover)|failed\s+to\s+(?:hold|maintain|restore)\s+(?:the\s+)?peg|without\s+(?:authorization|permission|consent)|with\s+no\s+liquidity|proposal\s+no\s+\d+)\b/gi;
+  /\b(?:(?:after|with)\s+no\s+(?:further\s+)?objections?|(?:could|did|can)\s+not\s+(?:stop|prevent|contain)\s+the\s+(?:attacker|hacker|drain|exploit|attack|breach)|failed\s+to\s+(?:hold|maintain|restore)\s+(?:the\s+)?peg|without\s+(?:authorization|permission|consent)|with\s+no\s+liquidity|proposal\s+no\s+\d+)\b/gi;
 
 function isNegatedClausePrefix(maskedPrefix) {
   // Strictly O(N) linear scan (zero nested quantifiers -> <0.05ms worst-case, zero ReDoS risk!)
@@ -236,17 +236,20 @@ function isNegatedClausePrefix(maskedPrefix) {
   const cleaned = sentence.replace(BENIGN_DEFI_IDIOM_RE, " ").replace(/\s+/g, " ").trim();
   if (!cleaned) return false;
 
-  const colonIdx = cleaned.lastIndexOf(":");
+  // Mask URL scheme colons (https://) and numeric timestamp colons (14:30:00Z) so they never reset negation tracking
+  const colonSafe = cleaned.replace(/https?:\/\//gi, "url_ ").replace(/(?<=\d):(?=\d)/g, "_");
+  const colonIdx = colonSafe.lastIndexOf(":");
   if (colonIdx !== -1) {
-    const afterColon = cleaned.slice(colonIdx + 1).trim();
-    if (!afterColon) {
-      // Quote starts immediately after ":" — only propagate explicit epistemic/claim negation across ":"
-      const beforeColon = cleaned.slice(0, colonIdx).trim();
-      return EPISTEMIC_COLON_NEG_RE.test(beforeColon);
+    const beforeColon = colonSafe.slice(0, colonIdx).trim();
+    const afterColon = colonSafe.slice(colonIdx + 1).trim();
+    const afterWordCount = afterColon ? afterColon.split(/\s+/).filter(Boolean).length : 0;
+    // Propagate explicit epistemic/claim negation across ":" both immediately after ":" and across short prefixes (<=7 words)
+    if (afterWordCount <= 7 && EPISTEMIC_COLON_NEG_RE.test(beforeColon)) {
+      return true;
     }
-    return hasLinearNegationCue(afterColon);
+    return afterColon ? hasLinearNegationCue(afterColon) : false;
   }
-  return hasLinearNegationCue(cleaned);
+  return hasLinearNegationCue(colonSafe);
 }
 
 function hasLinearNegationCue(segment) {
@@ -477,7 +480,7 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
     throw new Error(`Live server fetch restricted to exact vetted public HTTPS oracle hosts (blocked SSRF host: ${host})`);
   }
   if (host === "hub.snapshot.org" || host === "snapshot.org" || host === "snapshot.box") {
-    const urlPropMatch = String(sourceUrl).match(/\/proposal\/(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})/);
+    const urlPropMatch = String(sourceUrl).match(/\/proposal\/(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})(?=[/?#]|$)/);
     const explicitPid = snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(String(snapshotProposalId))
       ? String(snapshotProposalId)
       : null;
@@ -507,19 +510,24 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
     signal: AbortSignal.timeout(8_000)
   });
   if (r.status >= 300 && r.status < 400) {
+    try { await r.body?.cancel?.(); } catch {}
     throw new Error(`Redirects are forbidden during primary-source fetch (HTTP ${r.status})`);
   }
   if (r.status === 429 && host === "api.coingecko.com") {
+    try { await r.body?.cancel?.(); } catch {}
     const normAllowed = (Array.isArray(allowedDomains) ? allowedDomains : []).map((d) =>
       String(d || "").trim().toLowerCase().replace(/\.$/, "")
     );
     const allowsDefiLlama = normAllowed.some(
       (d) => d === "defillama.com" || d === "coins.llama.fi" || d === "stablecoins.llama.fi"
     );
-    if (allowsDefiLlama) {
-      const parsedCg = new URL(sourceUrl);
-      const rawId = (parsedCg.searchParams.get("ids") || "usd-coin").split(",")[0].trim().toLowerCase();
-      const coinId = /^[a-z0-9-]+$/.test(rawId) ? rawId : "usd-coin";
+    const parsedCg = new URL(sourceUrl);
+    const isSimplePrice = parsedCg.pathname.replace(/\/+$/, "") === "/api/v3/simple/price";
+    const rawIds = (parsedCg.searchParams.get("ids") || "").trim().toLowerCase();
+    const vsCur = (parsedCg.searchParams.get("vs_currencies") || "").trim().toLowerCase();
+    const isSingleUsdCoin = isSimplePrice && /^[a-z0-9-]+$/.test(rawIds) && (!vsCur || vsCur === "usd");
+    if (allowsDefiLlama && isSingleUsdCoin) {
+      const coinId = rawIds;
       const fallbackUrl = `https://coins.llama.fi/prices/current/coingecko:${coinId}`;
       const r2 = await fetch(fallbackUrl, {
         method: "GET",
@@ -528,10 +536,20 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
         signal: AbortSignal.timeout(8_000)
       });
       if (r2.status >= 300 && r2.status < 400) {
+        try { await r2.body?.cancel?.(); } catch {}
         throw new Error(`Redirects are forbidden during primary-source fallback fetch (HTTP ${r2.status})`);
       }
-      if (!r2.ok) throw new Error(`Primary source fetch failed: CoinGecko HTTP 429, DeFiLlama fallback HTTP ${r2.status}`);
+      if (!r2.ok) {
+        try { await r2.body?.cancel?.(); } catch {}
+        throw new Error(`Primary source fetch failed: CoinGecko HTTP 429, DeFiLlama fallback HTTP ${r2.status}`);
+      }
       const fbText = await readBoundedText(r2, 65_536);
+      let fbJson = null;
+      try { fbJson = JSON.parse(fbText); } catch {}
+      const priceVal = Number(fbJson?.coins?.[`coingecko:${coinId}`]?.price);
+      if (!Number.isFinite(priceVal)) {
+        throw new Error(`DeFiLlama fallback returned no price entry for coingecko:${coinId}`);
+      }
       return {
         sourceUrl,
         resolvedEndpoint: fallbackUrl,
@@ -543,7 +561,10 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
       };
     }
   }
-  if (!r.ok) throw new Error(`Primary source fetch failed: HTTP ${r.status}`);
+  if (!r.ok) {
+    try { await r.body?.cancel?.(); } catch {}
+    throw new Error(`Primary source fetch failed: HTTP ${r.status}`);
+  }
   const text = await readBoundedText(r, 65_536);
   return {
     sourceUrl,

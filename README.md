@@ -123,22 +123,27 @@ sequenceDiagram
 
 ---
 
-## Fee Model, Execution Rails & Security Custody Boundary
-- **Origination fee (`PROTOCOL_FEE_BPS = 50`, `0.50%`):** A full policy lifecycle on Hedera (nested `KeyList` account creation, `bindPolicy` with `0x16b` HIP-1215 expiry, HCS attestations, and `ScheduleSign` settlement) costs fixed USD fees under `$0.003` (`~0.04 HBAR`). Small-ticket and short-window parametric cover stays viable where L1 Ethereum gas would eat the premium.
+## Business Model, Hedera Network Impact & Validation
+- **Revenue & Unit Economics (`PROTOCOL_FEE_BPS = 50`, `0.50%`):** ClauseCover collects a 50 bps origination fee on bound policy premiums plus optional LP Shield subscription routing for Uniswap v4 pools. Because a full Hedera policy lifecycle (nested `KeyList` account creation, `bindPolicy` with `0x16b` HIP-1215 expiry, HCS attestations, and `ScheduleSign` settlement) costs fixed USD fees under `$0.003` (`~0.04 HBAR`), micro-policies (`$50-$5,000` notional, 24h-72h horizons) stay economically viable where L1 Ethereum gas would exceed the premium.
+- **Measurable Hedera Network Impact (Accounts & TPS per Policy):** Every bound policy organically creates **1 new native Hedera account** (per-policy nested `KeyList` `triggerAccount`), **2 native Scheduled Transactions** (HIP-1215 auto-expiry + pre-signed payout schedule), **4 to 6 ordered HCS messages** (bind, tribunal audit, settlement, treasury rebalance), and **SaucerSwap V2 swap volume** as the autonomous treasury agent rebalances `WHBAR <-> SAUCE` against active exposure. At 1,000 policies/day, ClauseCover drives 1,000 net new Hedera accounts/day and ~8,000-10,000 consensus transactions/day across EVM, HSS, HCS, and HTS.
+- **Target Segments & Go-To-Market:** (1) DAO treasuries and delegates hedging high-stakes Snapshot/Tally votes before vote close; (2) stablecoin LPs and vault depositors buying short-horizon depeg or exploit cover; and (3) Uniswap v4 pool deployers attaching `ClauseCoverHook` for directional LVR defense without trusting a single centralized risk oracle.
+- **Empirical Validation & Adversarial Testing:** Verified across 19 Foundry unit/fuzz tests (`PolicyVaultV2`, `ClauseCoverHook v2`, `ClauseCoverV4Router v2`), 40 live zero-API-key end-to-end assertions (`npm run verify:e2e`), 3/3 Sourcify `exact_match` deployments, live Hedera/Sepolia transactions on every claim path (`PAID_OUT`, pure `HIP-1215` `EXPIRED_REFUNDED`, `ACTIVE`, bidirectional SaucerSwap V2 `HEDGE` + `DE_RISK_UNWIND`), and multi-round red-team testing against prompt-injection, SSRF, ReDoS, and LP-theft vectors.
+
+## Execution Rails & Security Custody Boundary
 - **Two settlement paths:** Running locally (`npm start` -> `packages/app/server.mjs`) executes Path A native Hedera `AccountCreate` nested `KeyList` schedules and HCS writes. The hosted Cloudflare Pages demo (`https://clausecover.pages.dev`) settles sandbox policies (`#6+`) via Path B `PolicyVaultV2.executePayoutWithUnderwriterSig` (EIP-712 `UnderwriterPayoutPreAuth`, verified on Hedera `chainId 296`), since `@hiero-ledger/sdk` gRPC requires Node.
 - **Sandbox custody boundary & production roadmap (transparent threat model):**
   - *Hosted zero-wallet testnet sandbox:* For one-click judging without wallet setup, the Cloudflare Pages Worker co-locates the testnet sandbox deployer, underwriter, and 3 lab keys. On-chain `PolicyVaultV2` strictly separates collateralized `underwriter` (`0x5cE3...`) from `labA/B/C` (`0x9838...`, `0xd3e8...`, `0x355a...`); on testnet, those 3 lab keys are shared across quoting and tribunal ENSv2 subnames and `deployer` (`0x4bbf...`) holds ERC-8004 registry NFTs `#267-#269`. Production splits each tribunal lab key into independent enclave/operator signers and keeps underwriter margin keys separate from buyer deposits via EIP-712 underwriter-signed quotes and pooled margin accounts.
   - *Contract hardening roadmap (post-hackathon v3):* Enforce a minimum non-zero fee floor (`MIN_PREMIUM_TINYBARS >= 200`), per-schedule HIP-1215 gas liability accounting (`reservedScheduleGas`) inside `availableGasTank()`, on-chain `erc8004Registry` ownership checks in `PolicyVaultV2`, immutable per-pool `poolLabs` snapshots + smooth linear TTL decay in `ClauseCoverHook`, and `maxAmountIn` + zero-delta `collectFees` in `ClauseCoverV4Router`.
-  - *HCS audit-tape note:* Early HCS messages `#8-#12` were recorded during initial PolicyVaultV2 bring-up using earlier gateway model IDs (`kimi-k2.5` / `glm-5`) before upgrading all live desks and tribunal labs to `Anthropic claude-haiku-5-5`, `OpenAI gpt-5.6-luna`, and `DeepSeek deepseek-v4.1-flash` (logged from HCS `#14` onward).
+  - *HCS audit-tape note:* Early HCS messages `#8-#12` were recorded during initial PolicyVaultV2 bring-up using earlier gateway model IDs (`kimi-k2.5` / `glm-5`) before upgrading all live desks and tribunal labs to `Anthropic claude-haiku-5-5`, `OpenAI gpt-5.6-luna`, and `DeepSeek deepseek-v4.1-flash` (logged from HCS `#14` onward). HCS `#16` was logged before the Mirror-Node ratio patch (`currentHedgeRatioPct` reads `0`); HCS `#17` and `#18` carry full Mirror-verified reserve ratios and balance deltas.
 
 ### UI Screenshots (4 Languages, Desktop & Mobile)
-| Underwriting Market Desk (3-Lab RFQ) | Adversarial Claims Tribunal (Prompt Injection Blocked) |
+| Underwriting Market Desk (3-Lab Live RFQ + Copy Hash) | Adversarial Claims Tribunal (0/3 Prompt Injection Blocked) |
 | :---: | :---: |
 | ![Market Desk](docs/media/01-market-desk-rfq.png) | ![Tribunal](docs/media/02-tribunal-injection-blocked.png) |
-| **Directional Uniswap v4 Shield & Hedera Proofs** | **Interactive ENSv2 Resolver & Live HCS Trail** |
+| **Uniswap v4 Directional Shield, Live Treasury (`7.9152 SAUCE`) & Proofs 01-05** | **Above-Fold ENSv2 (`ENSIP-25/26/28/31 + Live hasRoles`) & HCS `#18/#17`** |
 | ![v4 Proofs](docs/media/03-v4-shield-and-proofs.png) | ![ENS HCS](docs/media/04-ens-and-hcs-audit.png) |
-| **Responsive Mobile Desk (`390px`)** | **Traditional Chinese (`繁中`) Localization** |
-| ![Mobile Responsive](docs/media/05-mobile-responsive.png) | ![Traditional Chinese](docs/media/06-multilang-zh-tw.png) |
+| **Responsive Mobile Desk (`390px`, Zero Overflow)** | **Traditional Chinese (`繁中`) Tab 03 Localization** |
+| <img src="docs/media/05-mobile-responsive.png" alt="Mobile Responsive" width="235" /> | ![Traditional Chinese](docs/media/06-multilang-zh-tw.png) |
 
 ---
 

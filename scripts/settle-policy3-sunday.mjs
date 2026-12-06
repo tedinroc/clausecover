@@ -95,7 +95,7 @@ async function relayV4TriggeredQuorum({ sepDep, sepPub, sepWal, evidenceHash, hc
     args: [poolId, 2, shield.clauseHash, evidenceHash, nextHcsSeq, deadline, [sig0, sig1]],
     gas: 220_000n
   });
-  const rcpt = await sepPub.waitForTransactionReceipt({ hash: txHash });
+  const rcpt = await sepPub.waitForTransactionReceipt({ hash: txHash, pollingInterval: 6_000 });
   if (rcpt.status !== "success") throw new Error(`updatePoolRiskWithQuorum reverted (tx=${txHash})`);
   return { skipped: false, txHash, gasUsed: rcpt.gasUsed.toString() };
 }
@@ -150,21 +150,39 @@ async function main() {
 
   let snap = null;
   if (dryRun || polStatus === 1) {
-    console.log("Fetching live Snapshot GraphQL proposal:", FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-    snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-    const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
-    console.log(
-      "Snapshot state:",
-      snap.proposal.state,
-      "| scores_state:",
-      snap.proposal.scores_state || "unknown",
-      "| votes:",
-      snap.proposal.votes,
-      "| scores_total:",
-      snap.proposal.scores_total,
-      "| end:",
-      snapEndIso
-    );
+    const maxSnapPolls = dryRun ? 1 : 28; // Up to ~11.5 min waiting for Snapshot scores_state="final"
+    for (let attempt = 1; attempt <= maxSnapPolls; attempt++) {
+      console.log(`Fetching live Snapshot GraphQL proposal (attempt ${attempt}/${maxSnapPolls}):`, FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
+      snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
+      const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
+      console.log(
+        "Snapshot state:",
+        snap.proposal.state,
+        "| scores_state:",
+        snap.proposal.scores_state || "unknown",
+        "| votes:",
+        snap.proposal.votes,
+        "| scores_total:",
+        snap.proposal.scores_total,
+        "| end:",
+        snapEndIso
+      );
+      if (dryRun) break;
+      const stLow = String(snap?.proposal?.state || "").toLowerCase();
+      const scLow = String(snap?.proposal?.scores_state || "").toLowerCase();
+      const hasScores = Number(snap?.proposal?.scores_total || 0) > 0;
+      const isFinalized = stLow === "closed" && (!scLow || scLow === "final") && hasScores;
+      if (isFinalized) break;
+      const nowLoop = Math.floor(Date.now() / 1000);
+      if (nowLoop >= Number(onchainPol.expiry) - 90) {
+        console.warn("Approaching Policy #3 expiry; stopping Snapshot finalization poll.");
+        break;
+      }
+      if (attempt < maxSnapPolls) {
+        console.log("Waiting 25s for Snapshot proposal state='closed' & scores_state='final'...");
+        await new Promise((r) => setTimeout(r, 25_000));
+      }
+    }
   }
 
   if (dryRun) {
@@ -213,8 +231,8 @@ async function main() {
     if (latestHcs[0]?.sequenceNumber) relayHcsSeq = Number(latestHcs[0].sequenceNumber);
   } else {
     const nowSec = Math.floor(Date.now() / 1000);
-    if (nowSec > Number(onchainPol.refundAfter)) {
-      console.error(`Policy #3 refund window elapsed (now=${nowSec} > refundAfter=${onchainPol.refundAfter}); skipping settlement.`);
+    if (nowSec >= Number(onchainPol.expiry)) {
+      console.error(`Policy #3 payout schedule expiry elapsed (now=${nowSec} >= expiry=${onchainPol.expiry}); skipping settlement.`);
       process.exitCode = 2;
       return;
     }
@@ -383,17 +401,21 @@ async function main() {
       // Poll Hedera PolicyVaultV2 & Mirror Node until status == PAID_OUT (2)
       for (let i = 0; i < 8; i++) {
         await new Promise((r) => setTimeout(r, 3000));
-        const pol = await hedPub.readContract({
-          address: hedDep.policyVault.evmAddress,
-          abi: POLICY_VAULT_V2_ABI,
-          functionName: "getPolicy",
-          args: [3n]
-        });
-        const sched = await fetchScheduleStatus(p3.payoutSchedule.scheduleId).catch(() => null);
-        console.log(`Poll #${i + 1}: vault status=${Number(pol.status)}, schedule executed=${sched?.executed_timestamp || "pending"}`);
-        if (Number(pol.status) === 2) {
-          paidOut = true;
-          break;
+        try {
+          const pol = await hedPub.readContract({
+            address: hedDep.policyVault.evmAddress,
+            abi: POLICY_VAULT_V2_ABI,
+            functionName: "getPolicy",
+            args: [3n]
+          });
+          const sched = await fetchScheduleStatus(p3.payoutSchedule.scheduleId).catch(() => null);
+          console.log(`Poll #${i + 1}: vault status=${Number(pol.status)}, schedule executed=${sched?.executed_timestamp || "pending"}`);
+          if (Number(pol.status) === 2) {
+            paidOut = true;
+            break;
+          }
+        } catch (pollErr) {
+          console.warn(`Poll #${i + 1} transient RPC error (continuing):`, String(pollErr?.message || pollErr).slice(0, 120));
         }
       }
       if (!paidOut) {

@@ -385,9 +385,8 @@ async function loadOnchainSessionPolicies(hederaClient, vaultEvm, knownNextId = 
       if (!row) continue;
       const { id, p } = row;
       if (String(p.underwriter || "").toLowerCase() !== expectedUw) continue;
-      const safeEns = SAFE_POLICY_ENS_RE.test(String(p.ensPolicyName || ""))
-        ? String(p.ensPolicyName)
-        : `policy-${id}.clausecover.eth`;
+      const expectedEns = `policy-${id}.clausecover.eth`;
+      const safeEns = String(p.ensPolicyName || "").toLowerCase() === expectedEns ? expectedEns : expectedEns;
       items.push({
         policyId: id,
         status: POLICY_STATUS_NAMES[Number(p.status)] || "ACTIVE",
@@ -575,15 +574,17 @@ export default {
         let rpc;
         try {
           rawText = await request.text();
-          if (rawText.length > 65_536) {
+          if (new TextEncoder().encode(rawText).byteLength > 65_536) {
             return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Body too large" } }, 413, request);
           }
           rpc = JSON.parse(rawText);
         } catch {
           return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, request);
         }
-        if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || typeof rpc.method !== "string") {
-          return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC request" } }, 400, request);
+        const validRpcId =
+          rpc && (rpc.id === undefined || rpc.id === null || typeof rpc.id === "string" || (typeof rpc.id === "number" && Number.isFinite(rpc.id)));
+        if (!rpc || typeof rpc !== "object" || Array.isArray(rpc) || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string" || !validRpcId) {
+          return jsonRes({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } }, 400, request);
         }
         const id = rpc.id ?? null;
         const method = rpc.method;
@@ -617,10 +618,11 @@ export default {
         }
         if (method === "tools/call") {
           const toolName = rpc?.params?.name;
-          const args =
-            rpc?.params?.arguments && typeof rpc.params.arguments === "object" && !Array.isArray(rpc.params.arguments)
-              ? rpc.params.arguments
-              : {};
+          const rawArgs = rpc?.params?.arguments;
+          if (rawArgs !== undefined && (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs))) {
+            return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Tool arguments must be a JSON object" } }, 400, request);
+          }
+          const args = rawArgs || {};
           if (typeof toolName !== "string") {
             return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Tool name must be a string" } }, 400, request);
           }
@@ -636,7 +638,7 @@ export default {
               if (!ENS_NAME_RE.test(target) || target.length > 253) {
                 return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid ENS name" } }, 400, request);
               }
-              const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients(), {
+              const resolved = await resolveEnsPolicyRoot(target, "sepolia", createEnsClients(env.SEPOLIA_RPC_URL), {
                 registrationResolver: (deskId) => buildAgentRegistrationJson(deskId)
               });
               return jsonRes(
@@ -646,6 +648,9 @@ export default {
               );
             }
             if (toolName === "get_vault_status") {
+              if (!allowLlmForIp(clientIp)) {
+                return jsonRes({ jsonrpc: "2.0", id, error: { code: -32000, message: "Rate limit exceeded" } }, 429, request);
+              }
               const vaultEvm = hederaDep.policyVault.evmAddress;
               const uwEvm = hederaDep.actors.underwriter.evmAddress;
               const [gasTank, uwStats, hookLive] = await Promise.all([
@@ -678,20 +683,27 @@ export default {
               if (!check.success) {
                 return jsonRes({ jsonrpc: "2.0", id, error: { code: -32602, message: "Invalid quote_clause arguments" } }, 400, request);
               }
-              const [ensOverrides, saucer] = await Promise.all([
-                resolveUnderwriterEnsOverrides().catch(() => null),
-                fetchSaucerSwapV2Telemetry().catch(() => null)
+              const snapId = check.data.snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(check.data.snapshotProposalId)
+                ? check.data.snapshotProposalId
+                : null;
+              const [ensOverrides, saucer, snapLive] = await Promise.all([
+                resolveUnderwriterEnsOverrides(createEnsClients(env.SEPOLIA_RPC_URL).sepoliaClient).catch(() => null),
+                fetchSaucerSwapV2Telemetry().catch(() => null),
+                snapId ? fetchSnapshotProposal(snapId).catch(() => null) : Promise.resolve(null)
               ]);
               const canonicalObj = buildCanonicalClauseObject({
                 clauseText: check.data.clauseText,
                 allowedDomains: check.data.allowedDomains
               });
+              const liveParts = [];
+              if (saucer?.canonicalSummary) liveParts.push(`Live Hedera SaucerSwap V2 Telemetry:\n${saucer.canonicalSummary}`);
+              if (snapLive?.canonicalText) liveParts.push(`Live Snapshot Governance Feed:\n${snapLive.canonicalText}`);
               const rfq = await runUnderwriterRfq({
                 clauseText: canonicalObj.clauseText,
                 payoutHbar: check.data.payoutHbar,
                 durationSec: check.data.durationSec,
                 allowedDomains: canonicalObj.allowedDomains,
-                liveContextText: saucer?.canonicalSummary || "",
+                liveContextText: liveParts.join("\n\n"),
                 ensOverrides,
                 apiKey: env.OPENCODE_GO_API_KEY
               });
@@ -1268,39 +1280,49 @@ export default {
               } else {
                 recordOnchainWrite();
                 const labKeys = [env.LAB_A_PRIVATE_KEY, env.LAB_B_PRIVATE_KEY, env.LAB_C_PRIVATE_KEY];
-                const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
+                const allApprovingLabs = evaluation.labs.filter((l) => l.willSignSchedule);
                 const attestationTxs = [];
-                for (const sl of signingLabs) {
+                let attestedCount = 0;
+                for (const sl of allApprovingLabs) {
+                  if (attestedCount >= 2) break;
                   const key = normalizePrivateKey(labKeys[sl.index]);
                   if (!key) continue;
-                  const labAcct = privateKeyToAccount(key);
-                  // Skip if this lab already attested TRIGGERED on-chain (V2 keys attestations by lab address!)
-                  const prevAtt = await hederaClient.readContract({
-                    address: vaultEvm,
-                    abi: POLICY_VAULT_ABI,
-                    functionName: "getAttestation",
-                    args: [BigInt(policyId), labAcct.address]
-                  });
-                  if (prevAtt.submitted && prevAtt.triggered) {
-                    attestationTxs.push({ lab: sl.name, skipped: true, reason: "already attested" });
-                    continue;
+                  try {
+                    const labAcct = privateKeyToAccount(key);
+                    const prevAtt = await hederaClient.readContract({
+                      address: vaultEvm,
+                      abi: POLICY_VAULT_ABI,
+                      functionName: "getAttestation",
+                      args: [BigInt(policyId), labAcct.address]
+                    });
+                    if (prevAtt.submitted && prevAtt.triggered) {
+                      attestationTxs.push({ lab: sl.name, skipped: true, reason: "already attested" });
+                      attestedCount += 1;
+                      continue;
+                    }
+                    const wLab = createWalletClient({
+                      account: labAcct,
+                      chain: HEDERA_TESTNET_CHAIN,
+                      transport: http("https://testnet.hashio.io/api")
+                    });
+                    // Note: edge sandbox does not write native HCS, so records hcsSequence = 0n honestly (never fake 6n!)
+                    const tx = await wLab.writeContract({
+                      address: vaultEvm,
+                      abi: POLICY_VAULT_ABI,
+                      functionName: "recordLabAttestation",
+                      args: [BigInt(policyId), true, sl.evidenceHash, 0n],
+                      gas: 350_000n
+                    });
+                    const rcpt = await hederaClient.waitForTransactionReceipt({ hash: tx, pollingInterval: 4_000 });
+                    if (rcpt.status !== "success") throw new Error(`Lab attestation reverted for ${sl.name}`);
+                    attestationTxs.push({ lab: sl.name, txHash: tx, hashscanUrl: `${HASHSCAN_BASE}/transaction/${tx}` });
+                    attestedCount += 1;
+                  } catch (attErr) {
+                    attestationTxs.push({ lab: sl.name, error: sanitizeServerError(attErr) });
                   }
-                  const wLab = createWalletClient({
-                    account: labAcct,
-                    chain: HEDERA_TESTNET_CHAIN,
-                    transport: http("https://testnet.hashio.io/api")
-                  });
-                  // Note: edge sandbox does not write native HCS, so records hcsSequence = 0n honestly (never fake 6n!)
-                  const tx = await wLab.writeContract({
-                    address: vaultEvm,
-                    abi: POLICY_VAULT_ABI,
-                    functionName: "recordLabAttestation",
-                    args: [BigInt(policyId), true, sl.evidenceHash, 0n],
-                    gas: 350_000n
-                  });
-                  const rcpt = await hederaClient.waitForTransactionReceipt({ hash: tx, pollingInterval: 4_000 });
-                  if (rcpt.status !== "success") throw new Error(`Lab attestation reverted for ${sl.name}`);
-                  attestationTxs.push({ lab: sl.name, txHash: tx, hashscanUrl: `${HASHSCAN_BASE}/transaction/${tx}` });
+                }
+                if (attestedCount < 2) {
+                  throw new Error(`Only ${attestedCount}/2 lab attestations succeeded on-chain`);
                 }
 
                 // PolicyVaultV2 ZERO-BACKDOOR settlement: Underwriter signs EIP-712 UnderwriterPayoutPreAuth
