@@ -72,7 +72,9 @@ export async function createFundedEcdsaAccount(client, privateKeyHex, initialHba
   const evmAddr = "0x" + pk.publicKey.toEvmAddress();
 
   // Check if mirror node already knows this EVM alias
-  const check = await fetch(`${MIRROR_NODE_BASE}/accounts/${evmAddr}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const check = await fetch(`${MIRROR_NODE_BASE}/accounts/${evmAddr}`, {
+    signal: AbortSignal.timeout(8_000)
+  }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (check?.account) {
     return {
       accountId: check.account,
@@ -239,21 +241,27 @@ export async function publishHcsMessage(client, topicIdStr, payloadObj) {
 }
 
 export async function fetchScheduleStatus(scheduleIdStr) {
-  const r = await fetch(`${MIRROR_NODE_BASE}/schedules/${scheduleIdStr}`);
+  const r = await fetch(`${MIRROR_NODE_BASE}/schedules/${scheduleIdStr}`, {
+    signal: AbortSignal.timeout(8_000)
+  });
   if (!r.ok) return null;
   return r.json();
 }
 
 export async function fetchContractIdFromEvm(evmAddress) {
-  const r = await fetch(`${MIRROR_NODE_BASE}/contracts/${evmAddress}`);
+  const r = await fetch(`${MIRROR_NODE_BASE}/contracts/${evmAddress}`, {
+    signal: AbortSignal.timeout(8_000)
+  });
   if (!r.ok) return null;
   const j = await r.json();
   return j?.contract_id || null;
 }
 
 export async function fetchHcsMessages(topicIdStr, limit = 25) {
-  const r = await fetch(`${MIRROR_NODE_BASE}/topics/${topicIdStr}/messages?limit=${limit}&order=desc`);
-  if (!r.ok) return [];
+  const r = await fetch(`${MIRROR_NODE_BASE}/topics/${topicIdStr}/messages?limit=${limit}&order=desc`, {
+    signal: AbortSignal.timeout(8_000)
+  });
+  if (!r.ok) throw new Error(`Mirror Node HCS HTTP ${r.status}`);
   const j = await r.json();
   return (j.messages || []).map((m) => {
     let parsed = null;

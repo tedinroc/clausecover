@@ -125,11 +125,20 @@ async function main() {
     chain: HEDERA_TESTNET_CHAIN,
     transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
   });
-  const sepTransport = fallback([
-    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
-    http("https://sepolia.drpc.org", { retryCount: 2 })
-  ]);
-  const sepPub = createPublicClient({ chain: sepolia, transport: sepTransport });
+  const sepRpcList = [];
+  if (process.env.SEPOLIA_RPC_URL && /^https:\/\//i.test(process.env.SEPOLIA_RPC_URL)) {
+    sepRpcList.push(http(process.env.SEPOLIA_RPC_URL, { retryCount: 1, timeout: 10_000 }));
+  }
+  sepRpcList.push(
+    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 10_000 }),
+    http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 10_000 })
+  );
+  const sepTransport = fallback(sepRpcList);
+  const sepPub = createPublicClient({
+    chain: sepolia,
+    batch: { multicall: { batchSize: 4096, wait: 16 } },
+    transport: sepTransport
+  });
 
   const onchainPol = await hedPub.readContract({
     address: hedDep.policyVault.evmAddress,
@@ -415,6 +424,7 @@ async function main() {
       console.log("Relayed Sepolia Uniswap v4 TRIGGERED surge:", relay);
     } catch (e) {
       console.warn("Sepolia v4 surge relay warning:", e.message);
+      process.exitCode = 2;
     }
 
     // 2. Idempotently update policy-3.clausecover.eth policy.status -> PAID_OUT on Sepolia ENSv2
@@ -431,12 +441,13 @@ async function main() {
           functionName: "setText",
           args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
         });
-        const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx });
+        const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx, pollingInterval: 6_000 });
         if (rcpt.status !== "success") throw new Error(`setText reverted (tx=${tx})`);
         console.log("Updated policy-3.clausecover.eth policy.status = PAID_OUT:", tx);
       }
     } catch (e) {
       console.warn("ENSv2 policy-3 status update warning:", e.message);
+      process.exitCode = 2;
     }
   }
 }

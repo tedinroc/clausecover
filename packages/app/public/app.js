@@ -5,6 +5,7 @@ const state = {
   lastRfq: null,
   lastClauseHash: null,
   lastBoundPolicy: null,
+  policyDomainsById: {},
   lastTribunal: null,
   lastEnsData: null,
   rootEnsVerification: null,
@@ -379,7 +380,7 @@ const PRESETS = {
       "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry.",
     payout: 0.25,
     duration: 86400,
-    domains: "stablecoins.llama.fi, defillama.com, status.circle.com, api.coingecko.com",
+    domains: "coins.llama.fi, stablecoins.llama.fi, defillama.com, status.circle.com, api.coingecko.com",
     snapshotProposalId: null
   },
   exploit: {
@@ -541,8 +542,11 @@ function setFetchMode(mode) {
       isDepeg &&
       (!hostAllowed || curUrl.includes("defillama.com/stablecoins") || curUrl.includes("stablecoins.llama.fi/stablecoins"))
     ) {
-      // CoinGecko returns compact 29-byte live USDC/USD JSON and is allowlisted on BOTH Policy #5 and Policy #6+ (H4)
-      $("claimSourceUrl").value = allowed.includes("api.coingecko.com")
+      // Prefer DeFiLlama's 122-byte CoinGecko-indexed USDC endpoint when allowlisted (no edge IP 429s);
+      // Policy #5 uses api.coingecko.com with server-side 429 -> coins.llama.fi fallback while preserving its exact clauseHash.
+      $("claimSourceUrl").value = allowed.includes("coins.llama.fi")
+        ? "https://coins.llama.fi/prices/current/coingecko:usd-coin"
+        : allowed.includes("api.coingecko.com")
         ? "https://api.coingecko.com/api/v3/simple/price?ids=usd-coin&vs_currencies=usd"
         : "https://stablecoins.llama.fi/stablecoins";
     }
@@ -607,11 +611,14 @@ function getSelectedPolicyDomains() {
   if (state.lastBoundPolicy && state.lastBoundPolicy.policyId === pid && state.lastBoundPolicy.allowedDomains?.length) {
     return state.lastBoundPolicy.allowedDomains;
   }
+  if (state.policyDomainsById[pid]?.length) {
+    return state.policyDomainsById[pid];
+  }
   const sess = (state.status?.sessionPolicies || []).find((x) => x.policyId === pid);
   if (sess?.allowedDomains?.length) return sess.allowedDomains;
   const clause = ($("claimClauseText")?.value || "").toLowerCase();
   if (clause.includes("usdc/usd") || clause.includes("coingecko")) {
-    return ["stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"];
+    return ["coins.llama.fi", "stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"];
   }
   if (clause.includes("drain") || clause.includes("exploit")) {
     return ["defillama.com", "rekt.news", "status.circle.com"];
@@ -649,14 +656,21 @@ function renderPolicySelect() {
 $("claimPolicySelect")?.addEventListener("change", async () => {
   const seq = ++policyReqSeq;
   const pid = Number($("claimPolicySelect").value || 3);
+  const evalBtn = $("btnEvaluateClaim");
   if (pid === 3) {
-    if ($("btnEvaluateClaim")) $("btnEvaluateClaim").disabled = false;
+    if (evalBtn) {
+      evalBtn.disabled = false;
+      evalBtn.textContent = t("btn_evaluate");
+    }
     $("claimClauseText").value = PRESETS.ampleforth.clause;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = "policy-3.clausecover.eth";
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = false;
     applyClaimScenario(state.activeScenario || "injection", PRESETS.ampleforth.clause);
   } else if (state.lastBoundPolicy && state.lastBoundPolicy.policyId === pid) {
-    if ($("btnEvaluateClaim")) $("btnEvaluateClaim").disabled = false;
+    if (evalBtn) {
+      evalBtn.disabled = false;
+      evalBtn.textContent = t("btn_evaluate");
+    }
     $("claimClauseText").value = state.lastBoundPolicy.clauseText;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = state.lastBoundPolicy.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = true;
@@ -666,8 +680,10 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
     const ensName = sess?.ensPolicyName || `policy-${pid}.clausecover.eth`;
     if ($("claimEnsBadge")) $("claimEnsBadge").textContent = ensName;
     if ($("chkExecutePayout")) $("chkExecutePayout").checked = pid >= 6;
-    const evalBtn = $("btnEvaluateClaim");
-    if (evalBtn) evalBtn.disabled = true;
+    if (evalBtn) {
+      evalBtn.disabled = true;
+      evalBtn.textContent = t("ens_resolving");
+    }
     try {
       const r = await fetch(`/api/ens/resolve?name=${encodeURIComponent(ensName)}&network=sepolia`);
       const d = await r.json();
@@ -676,13 +692,20 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
       if (rec["policy.clause"]) {
         $("claimClauseText").value = rec["policy.clause"];
         const srcList = rec["policy.sources"] || rec["policy.allowed_domains"];
-        if (sess && srcList) {
-          sess.allowedDomains = String(srcList).split(",").map((x) => x.trim()).filter(Boolean);
+        if (srcList) {
+          const parsedDomains = String(srcList).split(",").map((x) => x.trim()).filter(Boolean);
+          if (parsedDomains.length) {
+            state.policyDomainsById[pid] = parsedDomains;
+            if (sess) sess.allowedDomains = parsedDomains;
+          }
         }
         applyClaimScenario("valid", rec["policy.clause"]);
       }
     } catch {} finally {
-      if (seq === policyReqSeq && evalBtn) evalBtn.disabled = false;
+      if (seq === policyReqSeq && evalBtn) {
+        evalBtn.disabled = false;
+        evalBtn.textContent = t("btn_evaluate");
+      }
     }
   }
 });
@@ -1178,6 +1201,34 @@ function renderTribunalResult(data) {
     .join("");
 }
 
+function resetTribunalSummary(errorMsg = null) {
+  const summary = $("tribunalSummary");
+  const badge = $("quorumBadge");
+  const headline = $("rulingHeadline");
+  if (!summary || !badge || !headline) return;
+  const oldProofEl = summary.querySelector(".live-fetch-proof");
+  if (oldProofEl) oldProofEl.remove();
+  if (errorMsg) {
+    summary.className = "ruling-banner ruling-blocked";
+    badge.className = "stamp stamp-vermilion";
+    badge.textContent = t("gate_blocked");
+    headline.textContent = t("status_trib_error", { err: errorMsg });
+  } else {
+    summary.className = "ruling-banner ruling-neutral";
+    badge.className = "stamp stamp-neutral";
+    badge.textContent = t("ruling_awaiting");
+    headline.textContent = t("ruling_default");
+  }
+  $("gate01").textContent = t("gate_ready");
+  $("gate01").className = "gate-val";
+  $("gate02").textContent = t("gate_ready");
+  $("gate02").className = "gate-val";
+  $("gate03").textContent = "—";
+  $("gate03").className = "gate-val tabular-nums";
+  $("gate04").textContent = "0/2";
+  $("gate04").className = "gate-val tabular-nums";
+}
+
 $("btnEvaluateClaim").addEventListener("click", async () => {
   const btn = $("btnEvaluateClaim");
   const statusEl = $("tribunalStatus");
@@ -1192,6 +1243,8 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
 
   btn.disabled = true;
   btn.textContent = t("btn_evaluate_busy");
+  state.lastTribunal = null;
+  resetTribunalSummary();
   const stopTimer = startElapsedTimer(statusEl, t("status_trib_busy"));
   $("tribunalLabsContainer").innerHTML = skeletonRows(3);
 
@@ -1235,6 +1288,8 @@ $("btnEvaluateClaim").addEventListener("click", async () => {
     await loadHcsMessages();
   } catch (err) {
     stopTimer();
+    state.lastTribunal = null;
+    resetTribunalSummary(err.message);
     state.tribunalStatusState = { type: "error", err: err.message };
     renderTribunalStatusLine();
     $("tribunalLabsContainer").innerHTML = `<div class="ledger-empty status-error">${esc(t("status_trib_error", { err: err.message }))}</div>`;

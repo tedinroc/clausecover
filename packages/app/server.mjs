@@ -227,10 +227,15 @@ const hederaPublicClient = createPublicClient({
   chain: HEDERA_TESTNET_CHAIN,
   transport: viemHttp("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
 });
-const sepoliaTransport = fallback([
-  viemHttp(process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
-  viemHttp("https://sepolia.drpc.org", { retryCount: 2 })
-]);
+const sepoliaRpcList = [];
+if (process.env.SEPOLIA_RPC_URL && /^https:\/\//i.test(process.env.SEPOLIA_RPC_URL)) {
+  sepoliaRpcList.push(viemHttp(process.env.SEPOLIA_RPC_URL, { retryCount: 1, timeout: 8_000 }));
+}
+sepoliaRpcList.push(
+  viemHttp("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+  viemHttp("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
+);
+const sepoliaTransport = fallback(sepoliaRpcList);
 const sepoliaPublicClient = createPublicClient({ chain: sepolia, transport: sepoliaTransport });
 
 function sendJson(res, status, data, req = null) {
@@ -744,13 +749,23 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/hcs/messages" && req.method === "GET") {
       const topicId = hederaDep?.hcsTopic?.topicId;
       if (!topicId) return sendJson(res, 200, { ok: true, messages: [] });
-      const messages = await fetchHcsMessages(topicId, 20);
-      return sendJson(res, 200, {
-        ok: true,
-        topicId,
-        hashscanTopicUrl: `https://hashscan.io/testnet/topic/${topicId}`,
-        messages
-      });
+      try {
+        const messages = await fetchHcsMessages(topicId, 20);
+        return sendJson(res, 200, {
+          ok: true,
+          topicId,
+          hashscanTopicUrl: `https://hashscan.io/testnet/topic/${topicId}`,
+          messages
+        });
+      } catch (err) {
+        return sendJson(res, 502, {
+          ok: false,
+          topicId,
+          hashscanTopicUrl: `https://hashscan.io/testnet/topic/${topicId}`,
+          messages: [],
+          error: sanitizeServerError(err)
+        });
+      }
     }
 
     if (pathname === "/api/ens/resolve" && req.method === "GET") {
@@ -956,7 +971,8 @@ const server = http.createServer(async (req, res) => {
               clauseHash,
               hederaVaultId: hederaDep.policyVault.contractId,
               payoutHbar: cappedPayout,
-              privateKey: process.env.DEPLOYER_PRIVATE_KEY
+              privateKey: process.env.DEPLOYER_PRIVATE_KEY,
+              sepoliaRpcUrl: process.env.SEPOLIA_RPC_URL
             });
           } catch (e) {
             ensSubnameProof = { error: sanitizeServerError(e) };
@@ -1013,7 +1029,14 @@ const server = http.createServer(async (req, res) => {
             const fetched = await fetchLivePrimarySource({ sourceUrl, allowedDomains: canonicalObj.allowedDomains, snapshotProposalId });
             effectiveSourceUrl = fetched.sourceUrl;
             effectiveSourceText = fetched.rawSourceText;
-            liveFetchProof = { tlsFetched: true, fetchedAt: fetched.fetchedAt, sourceSha256: fetched.sourceSha256, graphqlEndpoint: fetched.graphqlEndpoint || null };
+            liveFetchProof = {
+              tlsFetched: true,
+              fetchedAt: fetched.fetchedAt,
+              sourceSha256: fetched.sourceSha256,
+              graphqlEndpoint: fetched.graphqlEndpoint || null,
+              resolvedEndpoint: fetched.resolvedEndpoint || null,
+              upstreamFallback: fetched.upstreamFallback || null
+            };
           } catch (fetchErr) {
             const msg = sanitizeServerError(fetchErr);
             const isClientBlock = /allowlist|ssrf|redirect|not found|proposal id/i.test(msg);

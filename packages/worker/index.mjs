@@ -281,7 +281,7 @@ async function fetchHcsMessages(topicId, limit = 20) {
   const r = await fetch(`${MIRROR_NODE_BASE}/topics/${topicId}/messages?limit=${limit}&order=desc`, {
     signal: AbortSignal.timeout(8_000)
   });
-  if (!r.ok) return [];
+  if (!r.ok) throw new Error(`Mirror Node HCS HTTP ${r.status}`);
   const j = await r.json();
   return (j.messages || []).map((m) => {
     let parsed = null;
@@ -305,7 +305,7 @@ function makeSepoliaClients(deployerKey, env = null) {
   }
   rpcList.push(
     http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
-    http("https://sepolia.drpc.org", { retryCount: 2, timeout: 8_000 })
+    http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
   );
   const transport = fallback(rpcList);
   const publicClient = createPublicClient({
@@ -1130,7 +1130,8 @@ export default {
               clauseHash,
               hederaVaultId: hederaDep.policyVault.contractId,
               payoutHbar: cappedPayout,
-              privateKey: env.DEPLOYER_PRIVATE_KEY
+              privateKey: env.DEPLOYER_PRIVATE_KEY,
+              sepoliaRpcUrl: env.SEPOLIA_RPC_URL
             });
           } catch (e) {
             ensSubnameProof = { error: sanitizeServerError(e) };
@@ -1204,7 +1205,9 @@ export default {
                 tlsFetched: true,
                 fetchedAt: fetched.fetchedAt,
                 sourceSha256: fetched.sourceSha256,
-                graphqlEndpoint: fetched.graphqlEndpoint || null
+                graphqlEndpoint: fetched.graphqlEndpoint || null,
+                resolvedEndpoint: fetched.resolvedEndpoint || null,
+                upstreamFallback: fetched.upstreamFallback || null
               };
             } catch (fetchErr) {
               const msg = sanitizeServerError(fetchErr);

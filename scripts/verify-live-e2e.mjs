@@ -233,7 +233,10 @@ async function main() {
   const sepoliaDep = JSON.parse(fs.readFileSync(path.join(ROOT, "deployments/sepolia-v4.json"), "utf8"));
   const sepClient = createPublicClient({
     chain: sepolia,
-    transport: fallback([http("https://ethereum-sepolia-rpc.publicnode.com"), http("https://sepolia.drpc.org")])
+    transport: fallback([
+      http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+      http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
+    ])
   });
   const [toxicPreview, counterPreview] = await Promise.all([
     sepClient.readContract({

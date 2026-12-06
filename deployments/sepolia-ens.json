@@ -111,6 +111,8 @@
   "ensip25MulticallTx": "0xc0fe191e6000219d62d4fce197f962d39d9dc362817ad18bea84fe59f64e9fd5",
   "policySubnames": [
     {
+      "policyId": 3,
+      "status": "ACTIVE",
       "ensName": "policy-3.clausecover.eth",
       "node": "0x8e8f5b6642699ef3bcef532305613132d15291e5edc91c3cb544db1fb25b2bcd",
       "registerTx": "0x5692f79ae962e078772dd46418b10b6a52a8116bb5df0cd7e0bfdf7ef7a5c537",

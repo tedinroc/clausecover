@@ -347,9 +347,8 @@ export function createEnsClients() {
       chain: sepolia,
       batch: { multicall: { batchSize: 4096, wait: 16 } },
       transport: fallback([
-        http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
-        http("https://sepolia.drpc.org", { retryCount: 2 }),
-        http("https://1rpc.io/sepolia", { retryCount: 1 })
+        http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+        http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
       ])
     })
   };
@@ -890,7 +889,8 @@ export async function mintPolicySubnameOnSepolia({
   clauseHash,
   hederaVaultId,
   payoutHbar,
-  privateKey
+  privateKey,
+  sepoliaRpcUrl = null
 }) {
   const cleanPk = String(privateKey || "").trim();
   const normPk = cleanPk.startsWith("0x") ? cleanPk : `0x${cleanPk}`;
@@ -899,10 +899,15 @@ export async function mintPolicySubnameOnSepolia({
   const fullName = `${label}.clausecover.eth`;
   const node = namehash(fullName);
 
-  const transport = fallback([
-    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
-    http("https://sepolia.drpc.org", { retryCount: 2 })
-  ]);
+  const rpcList = [];
+  if (sepoliaRpcUrl && /^https:\/\//i.test(String(sepoliaRpcUrl))) {
+    rpcList.push(http(String(sepoliaRpcUrl), { retryCount: 1, timeout: 8_000 }));
+  }
+  rpcList.push(
+    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2, timeout: 8_000 }),
+    http("https://sepolia.gateway.tenderly.co", { retryCount: 2, timeout: 8_000 })
+  );
+  const transport = fallback(rpcList);
   const publicClient = createPublicClient({ chain: sepolia, transport });
   const walletClient = createWalletClient({ account, chain: sepolia, transport });
 
@@ -919,7 +924,7 @@ export async function mintPolicySubnameOnSepolia({
       functionName: "register",
       args: [label, account.address, ZERO_ADDR, SEPOLIA_ENSV2_CONTRACTS.permissionedResolver, 0n, expires]
     });
-    const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx });
+    const regRcpt = await publicClient.waitForTransactionReceipt({ hash: regTx, pollingInterval: 6_000 });
     if (regRcpt.status !== "success") throw new Error(`ENSv2 subname register reverted for ${fullName}`);
   } catch (e) {
     // Always verify actual on-chain registration state (including partial mints where resolver is already bound)
@@ -951,7 +956,7 @@ export async function mintPolicySubnameOnSepolia({
     functionName: "multicall",
     args: [calls]
   });
-  const setRcpt = await publicClient.waitForTransactionReceipt({ hash: setTx });
+  const setRcpt = await publicClient.waitForTransactionReceipt({ hash: setTx, pollingInterval: 6_000 });
   if (setRcpt.status !== "success") throw new Error(`ENSv2 resolver multicall reverted for ${fullName}`);
 
   return {

@@ -300,7 +300,7 @@ export async function runAutonomousTreasuryHedge({
     if (reqSauce <= 0 || !portfolioBefore.ok || maxAllowedUnwind < 0.1) {
       effectiveAction = "HOLD";
     } else {
-      cappedSauce = Number(Math.min(maxAllowedUnwind, Math.max(0.1, reqSauce)).toFixed(4));
+      cappedSauce = Math.floor(Math.min(maxAllowedUnwind, Math.max(0.1, reqSauce)) * 1e4) / 1e4;
     }
   }
 

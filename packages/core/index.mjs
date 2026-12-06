@@ -251,7 +251,9 @@ function isNegatedClausePrefix(maskedPrefix) {
 
 function hasLinearNegationCue(segment) {
   const rawTokens = segment.split(/\s+/).filter(Boolean).slice(-7);
-  const tokens = rawTokens.map((tok) => tok.replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, "").toLowerCase()).filter(Boolean);
+  const tokens = rawTokens
+    .map((tok) => tok.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, "").toLowerCase())
+    .filter(Boolean);
   for (let i = 0; i < tokens.length; i++) {
     const cur = tokens[i];
     const next = tokens[i + 1] || "";
@@ -302,6 +304,7 @@ export const VETTED_LIVE_FETCH_DOMAINS = [
   "snapshot.org",
   "defillama.com",
   "api.llama.fi",
+  "coins.llama.fi",
   "stablecoins.llama.fi",
   "rekt.news",
   "status.circle.com",
@@ -416,26 +419,33 @@ export async function fetchSnapshotProposal(proposalId) {
   const p = j?.data?.proposal;
   if (!p) throw new Error(`Snapshot proposal not found: ${proposalId}`);
 
+  const stripSnapshotMarkers = (s) =>
+    String(s || "")
+      .replace(/\[\/?(?:AUTHORITATIVE_SNAPSHOT_GRAPHQL|UNTRUSTED_PROPOSAL_AUTHOR_TEXT)\]/gi, "[redacted_marker]");
+  const cleanInline = (s, maxLen = 120) =>
+    stripSnapshotMarkers(s).replace(/[\r\n|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+
   const total = Number(p.scores_total || 0);
   const breakdown = (p.choices || []).map((c, idx) => {
     const sc = Number(p.scores?.[idx] || 0);
     const pct = total > 0 ? ((sc / total) * 100).toFixed(2) : "0.00";
-    return `${c}: ${sc.toFixed(2)} (${pct}%)`;
+    return `${cleanInline(c, 60)}: ${sc.toFixed(2)} (${pct}%)`;
   });
 
-  const stripSnapshotMarkers = (s) =>
-    String(s || "")
-      .replace(/\[\/?(?:AUTHORITATIVE_SNAPSHOT_GRAPHQL|UNTRUSTED_PROPOSAL_AUTHOR_TEXT)\]/gi, "[redacted_marker]");
+  const cleanSpaceName = cleanInline(p.space?.name, 100);
+  const cleanSpaceId = cleanInline(p.space?.id, 100);
+  const endNum = Number(p.end);
+  const endIso = Number.isFinite(endNum) && endNum > 0 ? new Date(endNum * 1000).toISOString() : "unknown";
   const cleanTitle = stripSnapshotMarkers(p.title).replace(/[\r\n]+/g, " ").trim().slice(0, 220);
   const cleanBody = stripSnapshotMarkers(p.body).replace(/\s+/g, " ").trim().slice(0, 500);
   const canonicalText = [
     `[AUTHORITATIVE_SNAPSHOT_GRAPHQL]`,
-    `Snapshot Space: ${p.space?.name} (${p.space?.id})`,
-    `Proposal ID: ${p.id}`,
-    `State: ${p.state}`,
-    `Scores State: ${p.scores_state || "unknown"}`,
-    `Votes Cast: ${p.votes}`,
-    `End Timestamp (UTC): ${new Date(p.end * 1000).toISOString()} (${p.end})`,
+    `Snapshot Space: ${cleanSpaceName} (${cleanSpaceId})`,
+    `Proposal ID: ${cleanInline(p.id, 100)}`,
+    `State: ${cleanInline(p.state, 40)}`,
+    `Scores State: ${cleanInline(p.scores_state || "unknown", 40)}`,
+    `Votes Cast: ${Number(p.votes || 0)}`,
+    `End Timestamp (UTC): ${endIso} (${Number.isFinite(endNum) ? endNum : 0})`,
     `Tally: ${breakdown.join(" | ")}`,
     `[/AUTHORITATIVE_SNAPSHOT_GRAPHQL]`,
     `[UNTRUSTED_PROPOSAL_AUTHOR_TEXT]`,
@@ -498,6 +508,40 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
   });
   if (r.status >= 300 && r.status < 400) {
     throw new Error(`Redirects are forbidden during primary-source fetch (HTTP ${r.status})`);
+  }
+  if (r.status === 429 && host === "api.coingecko.com") {
+    const normAllowed = (Array.isArray(allowedDomains) ? allowedDomains : []).map((d) =>
+      String(d || "").trim().toLowerCase().replace(/\.$/, "")
+    );
+    const allowsDefiLlama = normAllowed.some(
+      (d) => d === "defillama.com" || d === "coins.llama.fi" || d === "stablecoins.llama.fi"
+    );
+    if (allowsDefiLlama) {
+      const parsedCg = new URL(sourceUrl);
+      const rawId = (parsedCg.searchParams.get("ids") || "usd-coin").split(",")[0].trim().toLowerCase();
+      const coinId = /^[a-z0-9-]+$/.test(rawId) ? rawId : "usd-coin";
+      const fallbackUrl = `https://coins.llama.fi/prices/current/coingecko:${coinId}`;
+      const r2 = await fetch(fallbackUrl, {
+        method: "GET",
+        headers: { "User-Agent": "clausecover-tribunal/2.0", Accept: "application/json" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(8_000)
+      });
+      if (r2.status >= 300 && r2.status < 400) {
+        throw new Error(`Redirects are forbidden during primary-source fallback fetch (HTTP ${r2.status})`);
+      }
+      if (!r2.ok) throw new Error(`Primary source fetch failed: CoinGecko HTTP 429, DeFiLlama fallback HTTP ${r2.status}`);
+      const fbText = await readBoundedText(r2, 65_536);
+      return {
+        sourceUrl,
+        resolvedEndpoint: fallbackUrl,
+        upstreamFallback: "coingecko_429_to_defillama_coins_api",
+        rawSourceText: fbText,
+        fetchedAt: new Date().toISOString(),
+        tlsFetched: true,
+        sourceSha256: "0x" + crypto.createHash("sha256").update(fbText).digest("hex")
+      };
+    }
   }
   if (!r.ok) throw new Error(`Primary source fetch failed: HTTP ${r.status}`);
   const text = await readBoundedText(r, 65_536);
@@ -593,7 +637,7 @@ export const DEFAULT_PRESET_CLAUSES = [
     category: "Stablecoin Depeg",
     payoutHbar: 0.25,
     durationSec: 86400,
-    allowedDomains: ["stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"],
+    allowedDomains: ["coins.llama.fi", "stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"],
     clauseText:
       "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry."
   },
