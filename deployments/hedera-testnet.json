@@ -222,6 +222,8 @@
     "unwindSellProof": {
       "action": "DE_RISK_UNWIND",
       "pair": "SAUCE -> WHBAR (0.30%)",
+      "simulatedPostPolicy3Exposure": true,
+      "simulatedExposureHbar": "0.2500",
       "amountInSauce": "1.0000",
       "actualWhbarOut": "0.0195",
       "mirrorVerifiedDelta": true,

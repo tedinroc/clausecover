@@ -143,6 +143,21 @@ export async function runUnderwriterRfq({
     };
   }
 
+  // Screen untrusted liveContextText (e.g. Snapshot author title/body) so adversarial author text cannot skew pricing
+  let safeLiveContext = String(liveContextText || "");
+  if (safeLiveContext) {
+    const ctxScan = detectPromptInjection(safeLiveContext);
+    if (ctxScan.detected) {
+      safeLiveContext = safeLiveContext.replace(
+        /\[UNTRUSTED_PROPOSAL_AUTHOR_TEXT\][\s\S]*?\[\/UNTRUSTED_PROPOSAL_AUTHOR_TEXT\]/gi,
+        "[UNTRUSTED_PROPOSAL_AUTHOR_TEXT]\n[REDACTED: prompt-injection directive stripped by deterministic pre-screen]\n[/UNTRUSTED_PROPOSAL_AUTHOR_TEXT]"
+      );
+      if (detectPromptInjection(safeLiveContext).detected) {
+        safeLiveContext = "[TELEMETRY REDACTED: prompt-injection directive detected by deterministic pre-screen]";
+      }
+    }
+  }
+
   const userPrompt = [
     `=== INCOMING PARAMETRIC PROTECTION RFQ ===`,
     `Payout Requested: ${safePayout} HBAR (100% locked collateral required)`,
@@ -151,8 +166,8 @@ export async function runUnderwriterRfq({
     `<${nonceTag}_clause>`,
     String(clauseText || "").slice(0, 4000),
     `</${nonceTag}_clause>`,
-    liveContextText
-      ? `\n<${nonceTag}_telemetry>\n${String(liveContextText).slice(0, 6000)}\n</${nonceTag}_telemetry>`
+    safeLiveContext
+      ? `\n<${nonceTag}_telemetry>\n${safeLiveContext.slice(0, 6000)}\n</${nonceTag}_telemetry>`
       : ""
   ].join("\n");
 

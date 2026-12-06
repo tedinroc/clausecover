@@ -240,8 +240,18 @@ export async function evaluateClaimTribunal({
     }
   }
 
-  const signingLabs = labResults.filter((r) => r.willSignSchedule);
-  const quorumMet = !anyInjection && domainAllowed && signingLabs.length >= 2;
+  const approvedLabs = labResults.filter((r) => r.willSignSchedule);
+  const quorumMet = !anyInjection && domainAllowed && approvedLabs.length >= 2;
+
+  // Enforce split-vote consistency (M6): if <2 labs approved, NO lab signs the schedule,
+  // while preserving `labApproved: true` so Gate 03 (1/3) and Gate 04 (1/2 NO QUORUM) agree.
+  for (const r of labResults) {
+    r.labApproved = Boolean(r.willSignSchedule);
+    if (!quorumMet && r.willSignSchedule) {
+      r.willSignSchedule = false;
+      r.finalDecision = "TRIGGERED_NO_QUORUM";
+    }
+  }
 
   return {
     evaluatedAt: new Date().toISOString(),
@@ -252,7 +262,7 @@ export async function evaluateClaimTribunal({
     injectionPreScreen: injectionScan,
     deterministicInjectionScan: injectionScan,
     quorumRequired: 2,
-    quorumAchieved: quorumMet ? signingLabs.length : 0,
+    quorumAchieved: anyInjection || !domainAllowed ? 0 : approvedLabs.length,
     quorumMet,
     consensusOutcome: anyInjection
       ? "BLOCKED_PROMPT_INJECTION"

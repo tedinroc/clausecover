@@ -121,20 +121,6 @@ async function main() {
   }
   console.log("Verified Policy #3 canonical clauseHash:", clauseHash);
 
-  console.log("Fetching live Snapshot GraphQL proposal:", FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-  const snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-  const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
-  console.log(
-    "Snapshot state:",
-    snap.proposal.state,
-    "| votes:",
-    snap.proposal.votes,
-    "| scores_total:",
-    snap.proposal.scores_total,
-    "| end:",
-    snapEndIso
-  );
-
   const hedPub = createPublicClient({
     chain: HEDERA_TESTNET_CHAIN,
     transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
@@ -151,6 +137,26 @@ async function main() {
     functionName: "getPolicy",
     args: [3n]
   });
+  const polStatus = Number(onchainPol.status);
+
+  let snap = null;
+  if (dryRun || polStatus === 1) {
+    console.log("Fetching live Snapshot GraphQL proposal:", FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
+    snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
+    const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
+    console.log(
+      "Snapshot state:",
+      snap.proposal.state,
+      "| scores_state:",
+      snap.proposal.scores_state || "unknown",
+      "| votes:",
+      snap.proposal.votes,
+      "| scores_total:",
+      snap.proposal.scores_total,
+      "| end:",
+      snapEndIso
+    );
+  }
 
   if (dryRun) {
     const [sched, shield] = await Promise.all([
@@ -163,7 +169,7 @@ async function main() {
       })
     ]);
     console.log("DRY-RUN PASS:");
-    console.log("  - On-chain Policy #3 status:", Number(onchainPol.status), "(1=ACTIVE, 2=PAID_OUT, 3=EXPIRED_REFUNDED)");
+    console.log("  - On-chain Policy #3 status:", polStatus, "(1=ACTIVE, 2=PAID_OUT, 3=EXPIRED_REFUNDED)");
     console.log("  - On-chain Policy #3 clauseHash match:", onchainPol.clauseHash.toLowerCase() === clauseHash.toLowerCase());
     console.log("  - Sepolia v4 getPoolShield clauseHash match:", String(shield.clauseHash).toLowerCase() === clauseHash.toLowerCase());
     console.log("  - Sepolia v4 nonce / lastHcsSequence:", Number(shield.nonce), "/", Number(shield.lastHcsSequence));
@@ -178,7 +184,6 @@ async function main() {
     normalizePrivateKey(process.env.LAB_C_PRIVATE_KEY)
   ];
 
-  const polStatus = Number(onchainPol.status);
   let paidOut = polStatus === 2;
   let relayEvidenceHash = keccak256(encodePacked(["string", "bytes32"], ["policy3-settled-", clauseHash]));
   let relayHcsSeq = 18;
@@ -188,26 +193,36 @@ async function main() {
     console.log("Policy #3 is ALREADY EXPIRED_REFUNDED (status=3); aborting settlement cleanly without publishing false HCS messages.");
     return;
   } else if (polStatus !== 1 && polStatus !== 2) {
-    console.log(`Policy #3 has unexpected on-chain status=${polStatus}; aborting cleanly.`);
+    console.error(`Policy #3 has unexpected on-chain status=${polStatus}; aborting.`);
+    process.exitCode = 2;
     return;
   }
 
   if (paidOut) {
     console.log("Policy #3 is ALREADY PAID_OUT on Hedera PolicyVaultV2; skipping Hedera settlement and syncing Sepolia v4 + ENSv2...");
-    const latestHcs = await fetchHcsMessages(hedDep.hcsTopic.topicId, 1).catch(() => []);
+    const latestHcs = await fetchHcsMessages(hedDep.hcsTopic.topicId, 5).catch(() => []);
     if (latestHcs[0]?.sequenceNumber) relayHcsSeq = Number(latestHcs[0].sequenceNumber);
   } else {
     const nowSec = Math.floor(Date.now() / 1000);
     if (nowSec > Number(onchainPol.refundAfter)) {
-      console.log(`Policy #3 refund window elapsed (now=${nowSec} > refundAfter=${onchainPol.refundAfter}); skipping settlement.`);
+      console.error(`Policy #3 refund window elapsed (now=${nowSec} > refundAfter=${onchainPol.refundAfter}); skipping settlement.`);
+      process.exitCode = 2;
       return;
     }
-    if (String(snap.proposal.state).toLowerCase() !== "closed") {
-      console.log("Proposal is still OPEN (not yet closed). Re-run after 2026-12-06T15:58:50Z.");
+    if (String(snap?.proposal?.state || "").toLowerCase() !== "closed") {
+      console.error("Proposal is still OPEN (not yet closed). Re-run after 2026-12-06T15:58:50Z.");
+      process.exitCode = 2;
       return;
     }
-    if (!(Number(snap.proposal.scores_total || 0) > 0)) {
-      console.log("Snapshot proposal closed but scores_total not yet indexed (>0). Re-run in 30s.");
+    const scoresState = String(snap?.proposal?.scores_state || "").toLowerCase();
+    if (scoresState && scoresState !== "final") {
+      console.error(`Snapshot proposal closed but scores_state="${scoresState}" (waiting for "final"). Re-run in 30s.`);
+      process.exitCode = 2;
+      return;
+    }
+    if (!(Number(snap?.proposal?.scores_total || 0) > 0)) {
+      console.error("Snapshot proposal closed but scores_total not yet indexed (>0). Re-run in 30s.");
+      process.exitCode = 2;
       return;
     }
 
@@ -222,30 +237,45 @@ async function main() {
     });
     console.log("Tribunal verdict:", evaluation.consensusOutcome, `(${evaluation.quorumAchieved}/3)`);
     if (!evaluation.quorumMet) {
-      console.log("Quorum not met; leaving Policy #3 untouched.");
+      console.error("Quorum not met; leaving Policy #3 untouched (exiting non-zero for retry).");
+      process.exitCode = 2;
       return;
     }
 
-    const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
-    relayEvidenceHash = signingLabs[0].evidenceHash;
-    relaySignerKeys = signingLabs.map((sl) => labKeys[sl.index]);
+    // Keep ALL approving labs (up to 3) so a transient RPC error on Lab 0/1 fails over to Lab 2!
+    const allApprovingLabs = evaluation.labs.filter((l) => l.willSignSchedule);
+    relayEvidenceHash = allApprovingLabs[0].evidenceHash;
+    relaySignerKeys = allApprovingLabs.slice(0, 2).map((sl) => labKeys[sl.index]);
 
     const hClient = createHederaClient(process.env.DEPLOYER_HEDERA_ACCOUNT_ID, normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
     try {
-      const hcs = await publishHcsMessage(hClient, hedDep.hcsTopic.topicId, {
-        type: "FLAGSHIP_POLICY3_LIVE_SETTLEMENT",
-        policyId: 3,
-        proposalId: FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
-        clauseHash,
-        outcome: evaluation.consensusOutcome,
-        quorum: `${evaluation.quorumAchieved}/3`,
-        panel: evaluation.labs.map((l) => `${l.lab}/${l.model}=${l.finalDecision}`).join(" | ")
-      });
-      relayHcsSeq = Number(hcs.sequenceNumber);
-      console.log("Published HCS settlement log:", hcs);
+      // Idempotent HCS log: reuse an existing Policy #3 live settlement sequence if a retry already logged it
+      const recentHcs = await fetchHcsMessages(hedDep.hcsTopic.topicId, 5).catch(() => []);
+      const existingP3Hcs = recentHcs.find(
+        (m) => m.payload?.type === "FLAGSHIP_POLICY3_LIVE_SETTLEMENT" && Number(m.payload?.policyId) === 3
+      );
+      let hcsSeq;
+      if (existingP3Hcs?.sequenceNumber) {
+        hcsSeq = Number(existingP3Hcs.sequenceNumber);
+        console.log("Reusing existing HCS settlement sequence:", hcsSeq);
+      } else {
+        const hcs = await publishHcsMessage(hClient, hedDep.hcsTopic.topicId, {
+          type: "FLAGSHIP_POLICY3_LIVE_SETTLEMENT",
+          policyId: 3,
+          proposalId: FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
+          clauseHash,
+          outcome: evaluation.consensusOutcome,
+          quorum: `${evaluation.quorumAchieved}/3`,
+          panel: evaluation.labs.map((l) => `${l.lab}/${l.model}=${l.finalDecision}`).join(" | ")
+        });
+        hcsSeq = Number(hcs.sequenceNumber);
+        console.log("Published HCS settlement log:", hcs);
+      }
+      relayHcsSeq = hcsSeq;
 
-      // Phase 1: Record all required lab attestations BEFORE submitting ScheduleSign so a partial retry never reverts on PolicyNotActive()
-      for (const sl of signingLabs) {
+      // Phase 1: Record lab attestations with failover across all approving labs until >= 2 recorded
+      const attestedLabs = [];
+      for (const sl of allApprovingLabs) {
         const curPol = await hedPub.readContract({
           address: hedDep.policyVault.evmAddress,
           abi: POLICY_VAULT_V2_ABI,
@@ -269,39 +299,73 @@ async function main() {
         });
         if (existingAtt?.submitted && existingAtt?.triggered) {
           console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
+          attestedLabs.push(sl);
           continue;
         }
-        const wLab = createWalletClient({
-          account: labAcct,
-          chain: HEDERA_TESTNET_CHAIN,
-          transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
-        });
-        const attTx = await wLab.writeContract({
-          address: hedDep.policyVault.evmAddress,
-          abi: POLICY_VAULT_V2_ABI,
-          functionName: "recordLabAttestation",
-          args: [3n, true, sl.evidenceHash, BigInt(hcs.sequenceNumber)],
-          gas: 350_000n
-        });
-        const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
-        if (attRcpt.status !== "success") {
-          throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
+        try {
+          const wLab = createWalletClient({
+            account: labAcct,
+            chain: HEDERA_TESTNET_CHAIN,
+            transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
+          });
+          const attTx = await wLab.writeContract({
+            address: hedDep.policyVault.evmAddress,
+            abi: POLICY_VAULT_V2_ABI,
+            functionName: "recordLabAttestation",
+            args: [3n, true, sl.evidenceHash, BigInt(hcsSeq)],
+            gas: 350_000n
+          });
+          const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
+          if (attRcpt.status !== "success") {
+            throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
+          }
+          console.log(`Recorded lab attestation (${sl.name}):`, attTx);
+          attestedLabs.push(sl);
+        } catch (attErr) {
+          console.warn(`Lab attestation error for ${sl.name} (will fail over if 3rd lab available):`, attErr.message);
         }
-        console.log(`Recorded lab attestation (${sl.name}):`, attTx);
       }
 
-      // Phase 2: Submit native Hedera ScheduleSign calls for the signing labs
+      // CRITICAL C1 GUARD: Re-read Policy #3 on-chain BEFORE Phase 2 ScheduleSign!
+      // If Hashio transiently failed in Phase 1 and triggerAttestations < 2, NEVER submit native ScheduleSign
+      // (which would trigger PolicyVaultV2.executePayout -> QuorumNotRecorded() and permanently brick 0.0.11743019!).
       if (!paidOut) {
-        for (const sl of signingLabs) {
+        const postAttPol = await hedPub.readContract({
+          address: hedDep.policyVault.evmAddress,
+          abi: POLICY_VAULT_V2_ABI,
+          functionName: "getPolicy",
+          args: [3n]
+        });
+        const postStatus = Number(postAttPol.status);
+        const postCount = Number(postAttPol.triggerAttestations);
+        if (postStatus === 2) {
+          paidOut = true;
+        } else if (postCount < 2) {
+          console.error(
+            `ABORTING Phase 2 ScheduleSign to protect schedule 0.0.11743019: on-chain triggerAttestations=${postCount} (< 2 required). Retry script cleanly.`
+          );
+          process.exitCode = 2;
+          return;
+        }
+      }
+
+      // Phase 2: Submit native Hedera ScheduleSign calls with failover until 2 signatures land or schedule executes
+      if (!paidOut) {
+        let signCount = 0;
+        for (const sl of allApprovingLabs) {
+          if (signCount >= 2) break;
           try {
             const signRes = await submitLabScheduleSign(hClient, p3.payoutSchedule.scheduleId, labKeys[sl.index]);
             console.log(`Submitted native ScheduleSign (${sl.name}):`, signRes);
+            signCount += 1;
           } catch (signErr) {
             const msg = String(signErr?.message || signErr);
             if (/NO_NEW_VALID_SIGNATURES|SCHEDULE_ALREADY_EXECUTED/i.test(msg)) {
               console.log(`ScheduleSign (${sl.name}) already recorded/executed (${msg.slice(0, 80)}); continuing.`);
+              signCount += 1;
+              if (/SCHEDULE_ALREADY_EXECUTED/i.test(msg)) break;
             } else {
-              throw signErr;
+              console.warn(`ScheduleSign warning for ${sl.name} (failing over):`, msg.slice(0, 120));
             }
           }
         }
@@ -322,6 +386,10 @@ async function main() {
           paidOut = true;
           break;
         }
+      }
+      if (!paidOut) {
+        console.error("Policy #3 did NOT reach PAID_OUT within poll window; exiting non-zero for retry.");
+        process.exitCode = 2;
       }
     } finally {
       hClient.close();

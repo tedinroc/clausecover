@@ -24,6 +24,7 @@
     "upgrade:sepolia-ens-v2": "node scripts/upgrade-sepolia-ens-v2.mjs",
     "upgrade:sepolia-ens-v3": "node scripts/upgrade-sepolia-ens-v3.mjs",
     "register:ens": "node scripts/register-mainnet-ens.mjs",
+    "settle:policy3": "node scripts/settle-policy3-sunday.mjs",
     "verify:e2e": "node scripts/verify-live-e2e.mjs"
   },
   "dependencies": {

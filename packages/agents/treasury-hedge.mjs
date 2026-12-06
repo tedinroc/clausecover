@@ -17,6 +17,7 @@ export const SAUCERSWAP_V2_ROUTER = "0x0000000000000000000000000000000000159398"
 export const WHBAR_EVM = "0x0000000000000000000000000000000000003aD2"; // 0.0.15058
 export const SAUCE_EVM = "0x0000000000000000000000000000000000120f46"; // 0.0.1183558
 export const SAUCE_TOKEN_ID = "0.0.1183558";
+export const WHBAR_TOKEN_ID = "0.0.15058";
 export const TREASURY_ACCOUNT_ID = "0.0.11694773";
 const MAX_AUTONOMOUS_HEDGE_HBAR = 0.02;
 const MAX_AUTONOMOUS_UNWIND_SAUCE = 1.0;
@@ -52,7 +53,7 @@ export async function fetchHederaTreasuryPortfolio(accountId = TREASURY_ACCOUNT_
     try {
       const [acctRes, tokRes] = await Promise.all([
         fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}`, { signal: AbortSignal.timeout(9_000) }),
-        fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}/tokens?token.id=${SAUCE_TOKEN_ID}`, {
+        fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}/tokens?limit=25`, {
           signal: AbortSignal.timeout(9_000)
         })
       ]);
@@ -65,16 +66,19 @@ export async function fetchHederaTreasuryPortfolio(accountId = TREASURY_ACCOUNT_
         if (!Number.isFinite(hbarTinybars)) {
           lastErr = "Invalid Mirror Node balance payload";
         } else {
-          const sauceEntry = Array.isArray(tokJson?.tokens)
-            ? tokJson.tokens.find((t) => t.token_id === SAUCE_TOKEN_ID) || tokJson.tokens[0]
-            : null;
+          const toks = Array.isArray(tokJson?.tokens) ? tokJson.tokens : [];
+          const sauceEntry = toks.find((t) => t.token_id === SAUCE_TOKEN_ID) || null;
+          const whbarEntry = toks.find((t) => t.token_id === WHBAR_TOKEN_ID) || null;
           const sauceRaw = Number(sauceEntry?.balance ?? 0);
+          const whbarRaw = Number(whbarEntry?.balance ?? 0);
           return {
             ok: true,
             accountId,
             hbarBalance: hbarTinybars / 1e8,
+            whbarBalance: whbarRaw / 1e8,
             sauceBalance: sauceRaw / 1e6,
-            sauceRaw
+            sauceRaw,
+            whbarRaw
           };
         }
       }
@@ -475,7 +479,9 @@ export async function runAutonomousTreasuryHedge({
         executed: false,
         direction: effectiveAction === "DE_RISK_UNWIND" ? "UNWIND" : "HEDGE",
         routerContractId: "0.0.1414040",
-        error: swapErr.message
+        error: String(swapErr?.shortMessage || swapErr?.message || "Swap failed")
+          .replace(/https?:\/\/[^\s"'<>]+/gi, "[endpoint]")
+          .slice(0, 220)
       };
     }
   }

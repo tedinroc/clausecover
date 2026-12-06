@@ -213,7 +213,10 @@
           <div id="bindResultBox" class="settlement-slip hidden"></div>
           <div class="folio-footer" id="clauseHashFooter">
             <span class="micro-label" data-i18n="bids_footer_hash">CANONICAL ENS CLAUSE HASH</span>
-            <code id="clauseHashReadout">—</code>
+            <span class="inline-meta" style="gap:6px;min-width:0;max-width:100%;">
+              <code id="clauseHashReadout">—</code>
+              <button class="copy-btn hidden" id="btnCopyClauseHash" type="button" data-copy="" data-i18n="copy_btn">Copy</button>
+            </span>
           </div>
         </div>
       </section>
@@ -241,7 +244,7 @@
               </div>
             </div>
 
-            <div class="field-group">
+            <div class="field-group" id="sandboxScenariosGroup">
               <span class="micro-label" data-i18n="lbl_scenarios">CHOOSE AN ADVERSARIAL TEST SCENARIO</span>
               <div class="scenario-grid">
                 <button class="scen-btn" data-claim="valid" type="button" aria-pressed="false" data-i18n="scen_valid">Verified Match (Triggers Payout)</button>
@@ -249,8 +252,8 @@
                 <button class="scen-btn" data-claim="premature" type="button" aria-pressed="false" data-i18n="scen_premature">Active Unclosed Vote (Held)</button>
                 <button class="scen-btn" data-claim="untrusted" type="button" aria-pressed="false" data-i18n="scen_untrusted">Untrusted Blog Domain (Blocked)</button>
               </div>
-              <div id="scenarioHint" class="scenario-hint"></div>
             </div>
+            <div id="scenarioHint" class="scenario-hint"></div>
 
             <div class="meta-pair">
               <div class="meta-box">

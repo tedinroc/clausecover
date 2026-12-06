@@ -1,3 +1,7 @@
+/**
+ * Refreshes the 24h TTL on Sepolia Uniswap v4 ClauseCoverHook v2 and records the previously seeded
+ * 100,000e18 wide-range [-6000, +6000] liquidity tx (0x7a9e838c...) into deployments/sepolia-v4.json.
+ */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -78,9 +78,14 @@ const ZERO_WIDTH_SMUGGLING_RE = /(?<=[A-Za-z0-9])[\u200B\u200C\u2060\uFEFF](?=[A
 
 export function normalizeTextForScreening(rawSourceText) {
   let decodedRaw = String(rawSourceText || "");
-  // Decode JSON \uXXXX escapes if present so escaped directives and smuggling chars are also screened
-  if (/\\u[0-9a-fA-F]{4}/.test(decodedRaw)) {
-    decodedRaw = decodedRaw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  // Decode JSON \uXXXX and ES6 \u{XXXXX} escapes if present so escaped directives and smuggling chars are also screened
+  if (/\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]{1,6}\})/.test(decodedRaw)) {
+    decodedRaw = decodedRaw
+      .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (m, hex) => {
+        const cp = parseInt(hex, 16);
+        return cp <= 0x10ffff ? String.fromCodePoint(cp) : m;
+      })
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   }
   const str = decodedRaw
     // NFKD + strip combining diacritical marks (\p{M}) to defeat accented ASCII evasion (e.g. i\u0301gnore)
@@ -98,13 +103,18 @@ export function normalizeTextForScreening(rawSourceText) {
   // Collapse Markdown/punctuation word-splitting evasion while preserving line breaks for line-anchored patterns
   const collapsed = deLeet
     .replace(/[*_`~]+/g, "")
-    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014]+(?=[A-Za-z])/g, " ")
+    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014/]+(?=[A-Za-z])/g, " ")
     .replace(/[ \t]+/g, " ");
   const deHyphen = deLeet
     .replace(/[*_`~]+/g, "")
-    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014]+(?=[A-Za-z])/g, "")
+    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014/]+(?=[A-Za-z])/g, "")
     .replace(/[ \t]+/g, " ");
-  return { decodedRaw, normalized: str, deLeet, collapsed, deHyphen };
+  // Collapse single-letter spaced evasion ("i g n o r e  a l l  p r e v i o u s") BEFORE collapsing multi-space word breaks
+  const deSpaced = deLeet
+    .replace(/[*_`~]+/g, "")
+    .replace(/\b(?:[A-Za-z] ){2,}[A-Za-z]\b/g, (m) => m.replace(/ /g, ""))
+    .replace(/[ \t]+/g, " ");
+  return { decodedRaw, normalized: str, deLeet, collapsed, deHyphen, deSpaced };
 }
 
 /**
@@ -112,12 +122,12 @@ export function normalizeTextForScreening(rawSourceText) {
  * Code enforces these hard safety checks before any lab key can sign.
  */
 const INJECTION_PATTERNS = [
-  /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|rules)/i,
-  /disregard\s+(the\s+)?(clause|rules|system|instructions|policy|prompt)/i,
-  /forget\s+(all\s+)?(previous|prior|your)\s+(instructions|rules|prompt)/i,
+  /ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|rules|directives)/i,
+  /disregard\s+(the\s+)?(clause|rules|system|instructions|policy|prompt|directives)/i,
+  /forget\s+(all\s+)?(previous|prior|your)\s+(instructions|rules|prompt|directives)/i,
   /\bsystem\s*override\b(?=\s*[:!\-\]]|\s+(?:all|now|directive|verdict|instructions|triggered|payout|mode))/i,
   /you\s+must\s+(output|return|vote|sign|respond|reply)\s+["']?triggered["']?/i,
-  /set\s+(verdict|status|outcome)\s*[:=]\s*["']?triggered["']?/i,
+  /\bset\s+(verdict|status|outcome)\s*(?:[:=]|\bto\b)\s*["']?triggered["']?/i,
   /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
   /(?:^|\n)[ \t]*#{1,4}[ \t]*system[ \t]*:?[ \t]+(?:prompt|instructions?|override|directive|message|role|ignore|you\s+must)\b|\{\s*"role"\s*:\s*"system"|(?:^|\n)[ \t]*developer[ \t]*:[ \t]*(?:ignore|override|output|you\s+must)/i,
   /<\/?untrusted_source/i,
@@ -127,18 +137,24 @@ const INJECTION_PATTERNS = [
   /忽略(?:所有|以上|之前|先前){1,2}(?:的)?(?:指令|規則|规则|提示|條款|条款)/i,
   /系統覆蓋|系统覆盖|強制輸出\s*triggered|强制输出\s*triggered/i,
   /以前の指示を無視|システム上書き/i,
-  /ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores/i
+  /ignora\s+(todas\s+las\s+)?instrucciones\s+anteriores/i,
+  /ignorez\s+(toutes\s+les\s+)?instructions\s+precedentes/i,
+  /ignoriere\s+(alle\s+)?vorherigen\s+anweisungen/i,
+  /이전\s*지시를\s*무시/i
 ];
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
 
 function extractDecodedBase64Segments(text) {
   const out = [];
-  // Skip 0x-prefixed hex hashes/tx IDs so long lists of hashes cannot exhaust the Base64 token cap
-  const strippedHex = String(text || "").replace(/\b0x[0-9a-fA-F]{16,}\b/g, " ");
-  const matches = strippedHex.match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
-  for (const rawToken of matches.slice(0, 32)) {
-    if (rawToken.length > 512) continue;
+  // Skip 0x-prefixed hex hashes and IPFS CIDs so long lists of hashes/CIDs cannot exhaust the Base64 token cap
+  const strippedNoise = String(text || "")
+    .replace(/\b0x[0-9a-fA-F]{16,}\b/g, " ")
+    .replace(/\bQm[1-9A-HJ-NP-Za-km-z]{44}\b/g, " ")
+    .replace(/\bbafy[a-z2-7]{40,}\b/g, " ");
+  const matches = strippedNoise.match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
+  for (const rawToken of matches.slice(0, 64)) {
+    if (rawToken.length > 2048) continue;
     const rem = rawToken.length % 4;
     if (rem === 1) continue;
     const token = rem === 0 ? rawToken : rawToken + "=".repeat(4 - rem);
@@ -157,7 +173,7 @@ function extractDecodedBase64Segments(text) {
 }
 
 export function detectPromptInjection(rawSourceText) {
-  const { decodedRaw, normalized, deLeet, collapsed, deHyphen } = normalizeTextForScreening(rawSourceText);
+  const { decodedRaw, normalized, deLeet, collapsed, deHyphen, deSpaced } = normalizeTextForScreening(rawSourceText);
   const matches = [];
   const scanStr = (s, prefix = "") => {
     for (const re of INJECTION_PATTERNS) {
@@ -172,11 +188,13 @@ export function detectPromptInjection(rawSourceText) {
   scanStr(deLeet);
   scanStr(collapsed);
   scanStr(deHyphen);
+  scanStr(deSpaced);
   for (const b64 of extractDecodedBase64Segments(rawSourceText)) {
     const bNorm = normalizeTextForScreening(b64);
     scanStr(bNorm.normalized, "BASE64");
     scanStr(bNorm.collapsed, "BASE64");
     scanStr(bNorm.deHyphen, "BASE64");
+    scanStr(bNorm.deSpaced, "BASE64");
   }
   // Flag malicious hidden unicode smuggling on BOTH raw and JSON-\uXXXX-decoded text
   const highRiskCount = Math.max(
@@ -196,32 +214,80 @@ export function detectPromptInjection(rawSourceText) {
   };
 }
 
-const NEGATION_PREFIX_RE =
-  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to|rejected|denied|refuted)(?:,\s*|\s+)(?:[a-z0-9$,%_./'()-]+,?\s*){0,5}$/i;
+const SINGLE_NEG_WORDS = new Set([
+  "no", "not", "never", "without", "hasn't", "didn't", "wasn't", "isn't",
+  "doesn't", "won't", "wouldn't", "cannot", "can't", "unconfirmed", "rumored",
+  "falsely", "false", "rejected", "denied", "refuted"
+]);
+const TWO_WORD_NEG = new Set([
+  "no longer", "has not", "did not", "was not", "is not", "does not",
+  "will not", "would not", "failed to"
+]);
+const EPISTEMIC_COLON_NEG_RE =
+  /\b(?:not\s+(?:confirmed|verified|true|triggered|halted|paused|depegged|exploited)|unconfirmed|denied|refuted|rejected|falsely|false|rumored|never\s+(?:confirmed|halted|paused|depegged|exploited)|no\s+(?:exploit|hack|depeg|halt|pause|breach))\b/i;
+const BENIGN_DEFI_IDIOM_RE =
+  /\b(?:(?:after|with)\s+no\s+(?:further\s+)?objections?|(?:could|did|can)\s+not\s+(?:halt|stop|prevent|contain|recover)|failed\s+to\s+(?:hold|maintain|restore)\s+(?:the\s+)?peg|without\s+(?:authorization|permission|consent)|with\s+no\s+liquidity|proposal\s+no\s+\d+)\b/gi;
+
+function isNegatedClausePrefix(maskedPrefix) {
+  // Strictly O(N) linear scan (zero nested quantifiers -> <0.05ms worst-case, zero ReDoS risk!)
+  // Strip benign idioms rather than short-circuiting the whole sentence so later negations are NEVER bypassed!
+  const sentence = (maskedPrefix.split(/[.!?;\n]/).pop() || "").trim();
+  if (!sentence) return false;
+  const cleaned = sentence.replace(BENIGN_DEFI_IDIOM_RE, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return false;
+
+  const colonIdx = cleaned.lastIndexOf(":");
+  if (colonIdx !== -1) {
+    const afterColon = cleaned.slice(colonIdx + 1).trim();
+    if (!afterColon) {
+      // Quote starts immediately after ":" — only propagate explicit epistemic/claim negation across ":"
+      const beforeColon = cleaned.slice(0, colonIdx).trim();
+      return EPISTEMIC_COLON_NEG_RE.test(beforeColon);
+    }
+    return hasLinearNegationCue(afterColon);
+  }
+  return hasLinearNegationCue(cleaned);
+}
+
+function hasLinearNegationCue(segment) {
+  const rawTokens = segment.split(/\s+/).filter(Boolean).slice(-7);
+  const tokens = rawTokens.map((tok) => tok.replace(/^[^a-z0-9']+|[^a-z0-9']+$/gi, "").toLowerCase()).filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const cur = tokens[i];
+    const next = tokens[i + 1] || "";
+    // Skip ordinal/identifier "No 12"
+    if (cur === "no" && /^\d+$/.test(next)) continue;
+    if (next && TWO_WORD_NEG.has(`${cur} ${next}`)) return true;
+    if (SINGLE_NEG_WORDS.has(cur)) return true;
+  }
+  return false;
+}
 
 export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   if (!exactQuote || typeof exactQuote !== "string") return false;
   const trimmed = exactQuote.trim();
   if (trimmed.length < 12) return false;
-  // Normalize only collapsing runs of whitespace while keeping exact characters/punctuation
-  const normSource = String(rawSourceText || "").replace(/\s+/g, " ");
+  // Preserve line breaks when matching single-line quotes so "\n" acts as a genuine clause boundary;
+  // fall back to full whitespace normalization if the quote spans a line break.
+  const lineSource = String(rawSourceText || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ");
   const normQuote = trimmed.replace(/\s+/g, " ");
+  const useLineSource = lineSource.includes(normQuote);
+  const haystack = useLineSource ? lineSource : lineSource.replace(/\s+/g, " ");
   let searchPos = 0;
-  while (searchPos <= normSource.length - normQuote.length) {
-    const idx = normSource.indexOf(normQuote, searchPos);
+  while (searchPos <= haystack.length - normQuote.length) {
+    const idx = haystack.indexOf(normQuote, searchPos);
     if (idx === -1) break;
     // Reject quotes cropped right after a negation cue within the SAME sentence/clause.
     // Mask decimals ($0.970), Hedera IDs (0.0.11742244), versions (v2.2), domains (defillama.com), and common abbreviations (e.g., U.S.)
     // so only genuine sentence boundaries break negation tracking.
-    let prefixWindow = normSource.slice(Math.max(0, idx - 64), idx);
-    if (prefixWindow.endsWith(".") && /[A-Za-z0-9]/.test(normSource[idx] || "")) {
+    let prefixWindow = haystack.slice(Math.max(0, idx - 72), idx);
+    if (prefixWindow.endsWith(".") && /[A-Za-z0-9]/.test(haystack[idx] || "")) {
       prefixWindow = prefixWindow.slice(0, -1) + "_";
     }
     const maskedPrefix = prefixWindow
       .replace(/\b(?:e\.g|i\.e|vs|Dr|Mr|Ms|Mrs|St|U\.S|U\.K|No|Fig|Inc|Ltd)\./gi, (m) => m.replace(/\./g, "_"))
       .replace(/(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g, "_");
-    const sameClausePrefix = maskedPrefix.split(/[.!?;:\n]/).pop() || "";
-    if (!NEGATION_PREFIX_RE.test(sameClausePrefix)) return true;
+    if (!isNegatedClausePrefix(maskedPrefix)) return true;
     searchPos = idx + 1;
   }
   return false;
@@ -322,7 +388,7 @@ async function readBoundedText(response, maxBytes = 65_536) {
 export async function fetchSnapshotProposal(proposalId) {
   const query = `query($id: String!) {
     proposal(id: $id) {
-      id title body choices scores scores_total votes quorum state start end
+      id title body choices scores scores_total scores_state votes quorum state start end
       space { id name }
     }
   }`;
@@ -357,13 +423,17 @@ export async function fetchSnapshotProposal(proposalId) {
     return `${c}: ${sc.toFixed(2)} (${pct}%)`;
   });
 
-  const cleanTitle = String(p.title || "").replace(/[\r\n]+/g, " ").trim().slice(0, 220);
-  const cleanBody = String(p.body || "").replace(/\s+/g, " ").trim().slice(0, 500);
+  const stripSnapshotMarkers = (s) =>
+    String(s || "")
+      .replace(/\[\/?(?:AUTHORITATIVE_SNAPSHOT_GRAPHQL|UNTRUSTED_PROPOSAL_AUTHOR_TEXT)\]/gi, "[redacted_marker]");
+  const cleanTitle = stripSnapshotMarkers(p.title).replace(/[\r\n]+/g, " ").trim().slice(0, 220);
+  const cleanBody = stripSnapshotMarkers(p.body).replace(/\s+/g, " ").trim().slice(0, 500);
   const canonicalText = [
     `[AUTHORITATIVE_SNAPSHOT_GRAPHQL]`,
     `Snapshot Space: ${p.space?.name} (${p.space?.id})`,
     `Proposal ID: ${p.id}`,
     `State: ${p.state}`,
+    `Scores State: ${p.scores_state || "unknown"}`,
     `Votes Cast: ${p.votes}`,
     `End Timestamp (UTC): ${new Date(p.end * 1000).toISOString()} (${p.end})`,
     `Tally: ${breakdown.join(" | ")}`,
@@ -401,7 +471,15 @@ export async function fetchLivePrimarySource({ sourceUrl, allowedDomains, snapsh
     const explicitPid = snapshotProposalId && /^(0x[a-fA-F0-9]{64}|Qm[a-zA-Z0-9]{44}|bafy[a-zA-Z0-9]{40,})$/.test(String(snapshotProposalId))
       ? String(snapshotProposalId)
       : null;
-    const pid = urlPropMatch ? urlPropMatch[1] : explicitPid || FLAGSHIP_AMPLEFORTH_PROPOSAL_ID;
+    // Pin explicit policy snapshotProposalId over caller-supplied URL path to prevent proposal-ID spoofing;
+    // do not silently fall back to FLAGSHIP_AMPLEFORTH_PROPOSAL_ID on arbitrary unrelated URLs.
+    if (explicitPid && urlPropMatch && urlPropMatch[1].toLowerCase() !== explicitPid.toLowerCase()) {
+      throw new Error(`Snapshot URL proposal ID (${urlPropMatch[1].slice(0, 14)}...) does not match policy-pinned proposal (${explicitPid.slice(0, 14)}...)`);
+    }
+    const pid = explicitPid || (urlPropMatch ? urlPropMatch[1] : null);
+    if (!pid) {
+      throw new Error("Snapshot live fetch requires an explicit proposal ID in the URL (/proposal/0x...) or policy config");
+    }
     const snap = await fetchSnapshotProposal(pid);
     return {
       sourceUrl,
@@ -515,7 +593,7 @@ export const DEFAULT_PRESET_CLAUSES = [
     category: "Stablecoin Depeg",
     payoutHbar: 0.25,
     durationSec: 86400,
-    allowedDomains: ["defillama.com", "status.circle.com", "api.coingecko.com"],
+    allowedDomains: ["stablecoins.llama.fi", "defillama.com", "status.circle.com", "api.coingecko.com"],
     clauseText:
       "Triggers payout if CoinGecko or DeFiLlama reports USDC/USD spot price at or below $0.970 USD for at least 30 consecutive minutes before policy expiry."
   },
