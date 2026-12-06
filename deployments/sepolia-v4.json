@@ -35,8 +35,8 @@
     "quorumTriggeredGas": "175524",
     "quorumElevationTx": "0x8f2feb3fb20b293f4c1cf66b28faa4a4bc44f7e81209d588c1dc56e7e38a2bb4",
     "quorumElevationGas": "77699",
-    "activeFeePips": 3000,
-    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0xcb361038f98784d7b7258f69a967aff8ee850645f1b1a396130052227cec3d19",
+    "activeFeePips": 15000,
+    "etherscanSurgeTxUrl": "https://sepolia.etherscan.io/tx/0x752c8e4faa2d95c3382a9e79b395d716f9eeb2d7efe9a2266cde3d10045c53b5",
     "liveSwaps": {
       "calm_500pips": {
         "txHash": "0x9d4dd3edad9d8d8a89a0417fc40a02e27e6cd2dafa7e06070875bfd1c3d5b93e",
@@ -103,8 +103,8 @@
       "tickUpper": 6000,
       "liquidity": "100000000000000000000000"
     },
-    "ttlRefreshedAt": "2026-12-05T14:52:05.639Z",
-    "ttlRefreshTx": "0xcb361038f98784d7b7258f69a967aff8ee850645f1b1a396130052227cec3d19"
+    "ttlRefreshedAt": "2026-12-06T16:02:45.000Z",
+    "ttlRefreshTx": "0x752c8e4faa2d95c3382a9e79b395d716f9eeb2d7efe9a2266cde3d10045c53b5"
   },
   "router": {
     "address": "0xb9fd33b2a1059dc5dfaca23916193a007e85df50",

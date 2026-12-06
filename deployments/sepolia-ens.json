@@ -112,13 +112,14 @@
   "policySubnames": [
     {
       "policyId": 3,
-      "status": "ACTIVE",
+      "status": "PAID_OUT",
       "ensName": "policy-3.clausecover.eth",
       "node": "0x8e8f5b6642699ef3bcef532305613132d15291e5edc91c3cb544db1fb25b2bcd",
       "registerTx": "0x5692f79ae962e078772dd46418b10b6a52a8116bb5df0cd7e0bfdf7ef7a5c537",
       "setRecordsTx": "0x50ef49818895b792239ec6d21c9e543ba198cc7397e9dc01114cd28f1ceea4c8",
+      "statusUpdateTx": "0x1db803f7b1b5ed90556364b1e9be24e889c6bc33adc2efaabefea0dd5bc7428f",
       "explorerUrl": "https://explorer.ens.domains/policy-3.clausecover.eth",
-      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x50ef49818895b792239ec6d21c9e543ba198cc7397e9dc01114cd28f1ceea4c8"
+      "etherscanSetTxUrl": "https://sepolia.etherscan.io/tx/0x1db803f7b1b5ed90556364b1e9be24e889c6bc33adc2efaabefea0dd5bc7428f"
     },
     {
       "ensName": "policy-2.clausecover.eth",

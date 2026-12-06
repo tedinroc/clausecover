@@ -99,7 +99,20 @@
       "hip1215ScheduleAddress": "0x0000000000000000000000000000000000B32f2a",
       "hcsPreregistrationSeq": 10,
       "snapshotProposalId": "0x2375aab4f96bb5c4ca36b151e7c07b200dd6af00f5707af45a68f1c11bfb96d6",
-      "snapshotEndUtc": "2026-12-06T15:58:48.000Z"
+      "snapshotEndUtc": "2026-12-06T15:58:48.000Z",
+      "settledAtUtc": "2026-12-06T16:02:30.059Z",
+      "snapshotFinalVotes": 16,
+      "snapshotFinalScoresTotal": 3327175.267848396,
+      "hcsSettlementSeq": 19,
+      "hcsSettlementTxId": "0.0.11694773@1796572921.459598381",
+      "labAAttestationTx": "0xa7833dc90ca3e01b2fa1370c1ea4f673771f37c3aed89bf8bd863a6dafe7100e",
+      "labBAttestationTx": "0xc4a8b8db0f1a903073f374ef0413426e770ab3eb138af89687c89c55f44132e6",
+      "labASignTx": "0.0.11694773@1796572943.308988923",
+      "labBSignTx": "0.0.11694773@1796572946.225563027",
+      "scheduleExecutedTimestamp": "1796572950.059410105",
+      "sepoliaV4SurgeTx": "0x752c8e4faa2d95c3382a9e79b395d716f9eeb2d7efe9a2266cde3d10045c53b5",
+      "ensStatusUpdateTx": "0x1db803f7b1b5ed90556364b1e9be24e889c6bc33adc2efaabefea0dd5bc7428f",
+      "finalStatus": 2
     },
     "saucerSwapV2_live_hedge_swap": {
       "routerContractId": "0.0.1414040",
@@ -226,19 +239,23 @@
     "unwindSellProof": {
       "action": "DE_RISK_UNWIND",
       "pair": "SAUCE -> WHBAR (0.30%)",
-      "simulatedPostPolicy3Exposure": true,
-      "simulatedExposureHbar": "0.2500",
+      "simulatedPostPolicy3Exposure": false,
+      "triggerEvent": "POST_POLICY3_AMPLEFORTH_LIVE_PAYOUT",
+      "liveExposureHbar": "0.2500",
       "amountInSauce": "1.0000",
-      "actualWhbarOut": "0.0195",
+      "actualWhbarOut": "0.0191",
       "mirrorVerifiedDelta": true,
-      "currentHedgeRatioPct": 65.9,
+      "whbarVerifiedOnMirror": true,
+      "currentHedgeRatioPct": 60.7,
       "targetHedgeRatioPct": 35,
       "usdcDaiDeviationBps": 23,
       "htsAllowanceTxId": "0.0.11694773@1796526773.332145441",
-      "txHash": "0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661",
-      "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661",
-      "hcsSequence": 18,
-      "hcsTxId": "0.0.11694773@1796526855.483061997"
+      "txHash": "0x3c08ff5c24ae63ac38fe46cc0699cbc8b75701687d6b94959aeb2ae26c51cd5d",
+      "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x3c08ff5c24ae63ac38fe46cc0699cbc8b75701687d6b94959aeb2ae26c51cd5d",
+      "hcsSequence": 20,
+      "hcsTxId": "0.0.11694773@1796573050.243274625",
+      "priorSimulatedUnwindTxHash": "0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661",
+      "priorSimulatedUnwindHcsSeq": 18
     }
   }
 }
