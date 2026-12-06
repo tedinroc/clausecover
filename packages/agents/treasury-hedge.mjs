@@ -30,7 +30,7 @@ const ERC20_APPROVE_ABI = parseAbi([
 ]);
 
 const HedgeDecisionSchema = z.object({
-  action: z.enum(["HEDGE", "HOLD", "DE_RISK_UNWIND", "DE_RISK_HOLD"]),
+  action: z.enum(["HEDGE", "HOLD", "DE_RISK_UNWIND"]),
   hedge_hbar: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_HEDGE_HBAR).catch(0),
   unwind_sauce: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_UNWIND_SAUCE).catch(0),
   slippage_bps: z.coerce.number().int().min(50).max(500).catch(200),
@@ -94,12 +94,12 @@ export async function fetchHederaTreasuryPortfolio(accountId = TREASURY_ACCOUNT_
 }
 
 /**
- * Autonomous AI Treasury Risk & Hedge Agent for Hedera PolicyVaultV2.
+ * Autonomous Bidirectional AI Treasury Reserve Agent for Hedera PolicyVaultV2.
  * Reads live vault exposure, isolated gas tank reserve, Mirror Node SAUCE & HBAR inventory,
- * SaucerSwap V2 USDC/DAI peg deviation and WHBAR/SAUCE liquidity/spot, computes live hedge ratio vs
- * dynamic target band, lets an LLM autonomously decide HEDGE / HOLD / DE_RISK_HOLD, enforces hard
- * code guardrails (<= 0.02 HBAR, spot-anchored slippage cap), and executes a live SaucerSwap V2 swap
- * when HEDGE is selected.
+ * SaucerSwap V2 USDC/DAI peg deviation and WHBAR/SAUCE liquidity/spot, computes live reserve ratio vs
+ * dynamic target band, lets an LLM autonomously decide HEDGE / HOLD / DE_RISK_UNWIND, enforces hard
+ * code guardrails (<= 0.02 HBAR hedge, <= 1.0 SAUCE unwind, 15% spot sanity guard, fail-closed telemetry,
+ * zero-exposure & underweight-unwind protection), and executes live bidirectional SaucerSwap V2 swaps.
  */
 export async function runAutonomousTreasuryHedge({
   activeExposureHbar,
@@ -142,11 +142,11 @@ export async function runAutonomousTreasuryHedge({
   const currentHedgeRatioPct =
     telemetryHealthy && exposure > 0 ? (sauceValueInHbar / exposure) * 100 : null;
 
-  // Reference reserve diversification band (25% base, +10% if USDC/DAI stress >= 20 bps, +10% if exposure >= 0.40 HBAR, max 50%)
-  const targetHedgeRatioPct = Math.min(
-    50,
-    25 + ((usdcDaiDeviationBps ?? 0) >= 20 ? 10 : 0) + (exposure >= 0.4 ? 10 : 0)
-  );
+  // Reference reserve diversification band: 0% when active exposure is 0; otherwise 25% base, +10% if USDC/DAI stress >= 20 bps, +10% if exposure >= 0.40 HBAR (max 50%)
+  const targetHedgeRatioPct =
+    exposure > 0
+      ? Math.min(50, 25 + ((usdcDaiDeviationBps ?? 0) >= 20 ? 10 : 0) + (exposure >= 0.4 ? 10 : 0))
+      : 0;
   const targetSauceValueHbar = (targetHedgeRatioPct / 100) * exposure;
   const hedgeGapHbar =
     telemetryHealthy && exposure > 0 ? Math.max(0, targetSauceValueHbar - sauceValueInHbar) : 0;
@@ -257,10 +257,12 @@ export async function runAutonomousTreasuryHedge({
     }
   }
 
-  // Enforce hard code guardrails regardless of LLM output (fail-closed on missing telemetry, zero exposure, zero notional, or over-hedged cap)
-  const rawAction = decision.action === "DE_RISK_HOLD" ? "DE_RISK_UNWIND" : decision.action;
+  // Enforce hard code guardrails regardless of LLM output (fail-closed on missing telemetry, zero exposure, underweight unwind, zero notional, or over-hedged cap)
+  const rawAction = decision.action;
   const telemetryFailClosed = !telemetryHealthy && (rawAction === "HEDGE" || rawAction === "DE_RISK_UNWIND");
   const zeroExposureBlocked = telemetryHealthy && exposure <= 0 && rawAction === "HEDGE";
+  const underweightUnwindBlocked =
+    telemetryHealthy && exposure > 0 && rawAction === "DE_RISK_UNWIND" && excessSauce < 0.1;
   const overHedgedCapTriggered =
     telemetryHealthy &&
     currentHedgeRatioPct !== null &&
@@ -268,7 +270,7 @@ export async function runAutonomousTreasuryHedge({
     rawAction === "HEDGE";
 
   let effectiveAction = rawAction;
-  if (telemetryFailClosed || zeroExposureBlocked) {
+  if (telemetryFailClosed || zeroExposureBlocked || underweightUnwindBlocked) {
     effectiveAction = "HOLD";
   } else if (overHedgedCapTriggered) {
     effectiveAction = excessSauce >= 0.15 && sauceBalance >= 0.2 ? "DE_RISK_UNWIND" : "HOLD";
@@ -284,14 +286,17 @@ export async function runAutonomousTreasuryHedge({
       cappedHbar = Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, reqHbar));
     }
   } else if (effectiveAction === "DE_RISK_UNWIND") {
-    const reqSauce =
-      overHedgedCapTriggered || decision.action === "DE_RISK_HOLD"
-        ? Math.max(0.2, Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, Number((excessSauce * 0.5).toFixed(2))))
-        : Number(decision.unwind_sauce || 0);
-    if (reqSauce <= 0 || !portfolioBefore.ok || sauceBalance < 0.1) {
+    const maxAllowedUnwind =
+      exposure > 0
+        ? Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, sauceBalance, excessSauce)
+        : Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, sauceBalance);
+    const reqSauce = overHedgedCapTriggered
+      ? Math.min(maxAllowedUnwind, Math.max(0.15, Number((excessSauce * 0.5).toFixed(2))))
+      : Number(decision.unwind_sauce || 0);
+    if (reqSauce <= 0 || !portfolioBefore.ok || maxAllowedUnwind < 0.1) {
       effectiveAction = "HOLD";
     } else {
-      cappedSauce = Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, Math.min(sauceBalance, Math.max(0.1, reqSauce)));
+      cappedSauce = Number(Math.min(maxAllowedUnwind, Math.max(0.1, reqSauce)).toFixed(4));
     }
   }
 
@@ -509,6 +514,7 @@ export async function runAutonomousTreasuryHedge({
       enforcedUnwindSauce: cappedSauce,
       telemetryFailClosed,
       zeroExposureBlocked,
+      underweightUnwindBlocked,
       overHedgedCapTriggered
     },
     decision: {
@@ -521,6 +527,8 @@ export async function runAutonomousTreasuryHedge({
         ? `${decision.reasoning} [Fail-closed guardrail overrode ${rawAction} -> HOLD because live Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable.]`
         : zeroExposureBlocked
         ? `${decision.reasoning} [Code guardrail overrode HEDGE -> HOLD because active vault exposure is 0 HBAR.]`
+        : underweightUnwindBlocked
+        ? `${decision.reasoning} [Code guardrail overrode DE_RISK_UNWIND -> HOLD because SAUCE reserve is not overweight above target.]`
         : overHedgedCapTriggered
         ? `${decision.reasoning} [Code guardrail overrode HEDGE -> ${effectiveAction} because SAUCE ratio ${currentHedgeRatioPct.toFixed(1)}% exceeds target cap.]`
         : decision.reasoning
@@ -539,9 +547,9 @@ export function buildRootA2aAgentCard(appUrl = "https://clausecover.pages.dev") 
     version: "2.2.0",
     ensName: "clausecover.eth",
     protocol: "a2a/1.0",
+    capabilities: { streaming: false, pushNotifications: false },
     defaultInputModes: ["application/json", "text/plain"],
     defaultOutputModes: ["application/json", "text/plain"],
-    capabilities: { streaming: false, pushNotifications: false },
     endpoints: {
       mcp: `${appUrl}/api/mcp`,
       rfq: `${appUrl}/api/rfq`,
@@ -564,8 +572,8 @@ export function buildRootA2aAgentCard(appUrl = "https://clausecover.pages.dev") 
       },
       {
         id: "autonomous_treasury_hedge",
-        name: "Autonomous Hedera SaucerSwap V2 Hedge",
-        description: "Evaluates live PolicyVaultV2 active exposure, SAUCE inventory ratio, and SaucerSwap V2 pools to decide HEDGE/HOLD/DE_RISK_HOLD.",
+        name: "Autonomous Hedera SaucerSwap V2 Rebalancer",
+        description: "Evaluates live PolicyVaultV2 active exposure, SAUCE reserve ratio, and SaucerSwap V2 pools to execute bidirectional HEDGE / HOLD / DE_RISK_UNWIND.",
         tags: ["treasury", "hedging", "saucerswap", "hedera", "autonomous-agent"]
       }
     ],
@@ -593,6 +601,7 @@ export function buildDeskA2aAgentCard(deskId, appUrl = "https://clausecover.page
     model: `${desk.lab}/${desk.model}`,
     riskLoadingMultiplier: desk.riskLoadingMultiplier,
     protocol: "a2a/1.0",
+    capabilities: { streaming: false, pushNotifications: false },
     defaultInputModes: ["application/json", "text/plain"],
     defaultOutputModes: ["application/json", "text/plain"],
     endpoints: {

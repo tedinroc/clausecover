@@ -1598,7 +1598,13 @@ function renderEnsView(data) {
     "";
   if (stdBox && std) {
     stdBox.removeAttribute("data-i18n");
-    const e25Count = liveVer?.ensip25Count || 3;
+    const e25Count = typeof liveVer?.ensip25Count === "number" ? liveVer.ensip25Count : 0;
+    const e25Rev = typeof liveVer?.ensip25ReverseVerifiedCount === "number" ? liveVer.ensip25ReverseVerifiedCount : 0;
+    const e25Text = liveVer?.ensip25Bidirectional
+      ? t("ens_std_25_val", { n: e25Rev })
+      : e25Count > 0
+      ? `${e25Count} forward ENSIP-25 key(s) on-chain (${e25Rev}/${e25Count} reverse verified)`
+      : "No ENSIP-25 agent-registration keys on this name";
     const e28Live = liveVer?.ensip28?.totalCount
       ? t("ens_std_28_live", { v: liveVer.ensip28.verifiedCount, t: liveVer.ensip28.totalCount })
       : `EIP-712 Domain ${shortHex(std.ensip28?.domainSeparator, 10, 6)} · Chains 296, 11155111`;
@@ -1608,7 +1614,7 @@ function renderEnsView(data) {
     const stdRows = [
       {
         k: "ENSIP-25 (ERC-7930 ↔ ERC-8004)",
-        html: `${esc(t("ens_std_25_val", { n: e25Count }))} · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
+        html: `${esc(e25Text)} · <a href="https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e" target="_blank" rel="noreferrer">ERC-8004 #267/#268/#269 ↗</a>`
       },
       {
         k: "ENSIP-26 (Live MCP & A2A)",

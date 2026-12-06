@@ -638,15 +638,24 @@ const server = http.createServer(async (req, res) => {
         }
         if (portRes.status === "fulfilled" && portRes.value?.ok) {
           const port = portRes.value;
-          const exposureNum = Number(vaultLive?.underwriterStats?.activeExposureHbar || 0);
+          const vaultOk = Boolean(vaultLive && !vaultLive.error && vaultLive.underwriterStats);
+          const exposureNum = vaultOk ? Number(vaultLive.underwriterStats.activeExposureHbar) : null;
           const whbarSaucePool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("SAUCE"));
           const usdcDaiPool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("USDC"));
           const spot = Number(whbarSaucePool?.impliedSpot || 0);
           const usdcSpot = Number(usdcDaiPool?.impliedSpot || 0);
-          const usdcDevBps = usdcSpot > 0 ? Math.round(Math.abs(usdcSpot - 1.0) * 10_000) : 0;
+          const usdcDevBps = usdcSpot > 0 ? Math.round(Math.abs(usdcSpot - 1.0) * 10_000) : null;
           const sauceHbarEq = spot > 0 ? port.sauceBalance / spot : null;
-          const curRatio = sauceHbarEq !== null && exposureNum > 0 ? Number(((sauceHbarEq / exposureNum) * 100).toFixed(1)) : null;
-          const tgtRatio = Math.min(50, 25 + (usdcDevBps >= 20 ? 10 : 0) + (exposureNum >= 0.4 ? 10 : 0));
+          const curRatio =
+            sauceHbarEq !== null && exposureNum !== null && exposureNum > 0
+              ? Number(((sauceHbarEq / exposureNum) * 100).toFixed(1))
+              : null;
+          const tgtRatio =
+            exposureNum === null
+              ? null
+              : exposureNum <= 0
+              ? 0
+              : Math.min(50, 25 + ((usdcDevBps ?? 0) >= 20 ? 10 : 0) + (exposureNum >= 0.4 ? 10 : 0));
           treasuryPortfolio = {
             accountId: port.accountId,
             hbarBalance: port.hbarBalance.toFixed(4),
@@ -1121,26 +1130,37 @@ const server = http.createServer(async (req, res) => {
         apiKey: process.env.OPENCODE_GO_API_KEY
       });
       if (result?.execution?.executed) recordOnchainWrite();
-      // Log autonomous AI treasury hedge decisions immutably to Hedera HCS Audit Tape
+      // Log autonomous bidirectional AI treasury decisions immutably to Hedera HCS Audit Tape
       let hcsRecord = null;
       if (hederaDep?.hcsTopic?.topicId && hasRealHederaAccount(process.env.DEPLOYER_HEDERA_ACCOUNT_ID) && hasRealPrivateKey(process.env.DEPLOYER_PRIVATE_KEY)) {
         let hClient = null;
         try {
           hClient = createHederaClient(process.env.DEPLOYER_HEDERA_ACCOUNT_ID, normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
+          const isUnwind = result.decision.action === "DE_RISK_UNWIND" || result.execution?.direction === "UNWIND";
           hcsRecord = await publishHcsMessage(hClient, hederaDep.hcsTopic.topicId, {
-            type: "AUTONOMOUS_AI_TREASURY_HEDGE",
+            type: isUnwind ? "AUTONOMOUS_AI_TREASURY_UNWIND" : "AUTONOMOUS_AI_TREASURY_HEDGE",
             agentEns: result.agent.ensName,
             erc8004AgentId: result.agent.erc8004AgentId,
             model: `${result.agent.lab}/${result.agent.model}`,
             action: result.decision.action,
+            direction: result.execution?.direction || (isUnwind ? "UNWIND" : "HOLD"),
+            pair: result.execution?.pair || null,
             activeExposureHbar: result.vaultSnapshot.activeExposureHbar,
             sauceBalance: result.portfolioSnapshot?.sauceBalance ?? null,
             currentHedgeRatioPct: result.portfolioSnapshot?.currentHedgeRatioPct ?? null,
             targetHedgeRatioPct: result.portfolioSnapshot?.targetHedgeRatioPct ?? null,
             usdcDaiDeviationBps: result.portfolioSnapshot?.usdcDaiDeviationBps ?? null,
             whbarSauceSpot: result.portfolioSnapshot?.whbarSauceSpot ?? null,
-            amountInHbar: result.execution?.amountInHbar || "0",
-            sauceOut: result.execution?.actualSauceOut || "0",
+            ...(isUnwind
+              ? {
+                  amountInSauce: result.execution?.actualSauceSpent || result.execution?.amountInSauce || "0",
+                  whbarOut: result.execution?.actualWhbarOut || result.execution?.expectedWhbarOut || "0"
+                }
+              : {
+                  amountInHbar: result.execution?.amountInHbar || "0",
+                  sauceOut: result.execution?.actualSauceOut || "0"
+                }),
+            mirrorVerifiedDelta: result.execution?.actualSauceVerifiedOnMirror ?? null,
             txHash: result.execution?.txHash || null
           });
         } catch {} finally {

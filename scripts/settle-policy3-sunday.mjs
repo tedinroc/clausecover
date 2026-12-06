@@ -40,7 +40,7 @@ import {
   fetchScheduleStatus,
   fetchHcsMessages
 } from "../packages/hedera/index.mjs";
-import { SEPOLIA_ENSV2_CONTRACTS, dnsEncode } from "../packages/ens/index.mjs";
+import { SEPOLIA_ENSV2_CONTRACTS, dnsEncode, resolveSepoliaEnsv2Name } from "../packages/ens/index.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -178,16 +178,30 @@ async function main() {
     normalizePrivateKey(process.env.LAB_C_PRIVATE_KEY)
   ];
 
-  let paidOut = Number(onchainPol.status) === 2;
+  const polStatus = Number(onchainPol.status);
+  let paidOut = polStatus === 2;
   let relayEvidenceHash = keccak256(encodePacked(["string", "bytes32"], ["policy3-settled-", clauseHash]));
   let relayHcsSeq = 18;
   let relaySignerKeys = [labKeys[0], labKeys[2]];
+
+  if (polStatus === 3) {
+    console.log("Policy #3 is ALREADY EXPIRED_REFUNDED (status=3); aborting settlement cleanly without publishing false HCS messages.");
+    return;
+  } else if (polStatus !== 1 && polStatus !== 2) {
+    console.log(`Policy #3 has unexpected on-chain status=${polStatus}; aborting cleanly.`);
+    return;
+  }
 
   if (paidOut) {
     console.log("Policy #3 is ALREADY PAID_OUT on Hedera PolicyVaultV2; skipping Hedera settlement and syncing Sepolia v4 + ENSv2...");
     const latestHcs = await fetchHcsMessages(hedDep.hcsTopic.topicId, 1).catch(() => []);
     if (latestHcs[0]?.sequenceNumber) relayHcsSeq = Number(latestHcs[0].sequenceNumber);
   } else {
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec > Number(onchainPol.refundAfter)) {
+      console.log(`Policy #3 refund window elapsed (now=${nowSec} > refundAfter=${onchainPol.refundAfter}); skipping settlement.`);
+      return;
+    }
     if (String(snap.proposal.state).toLowerCase() !== "closed") {
       console.log("Proposal is still OPEN (not yet closed). Re-run after 2026-12-06T15:58:50Z.");
       return;
@@ -230,7 +244,22 @@ async function main() {
       relayHcsSeq = Number(hcs.sequenceNumber);
       console.log("Published HCS settlement log:", hcs);
 
+      // Phase 1: Record all required lab attestations BEFORE submitting ScheduleSign so a partial retry never reverts on PolicyNotActive()
       for (const sl of signingLabs) {
+        const curPol = await hedPub.readContract({
+          address: hedDep.policyVault.evmAddress,
+          abi: POLICY_VAULT_V2_ABI,
+          functionName: "getPolicy",
+          args: [3n]
+        });
+        if (Number(curPol.status) === 2) {
+          paidOut = true;
+          break;
+        }
+        if (Number(curPol.triggerAttestations) >= 2) {
+          console.log("2+ lab attestations already recorded on-chain; proceeding directly to ScheduleSign.");
+          break;
+        }
         const labAcct = privateKeyToAccount(labKeys[sl.index]);
         const existingAtt = await hedPub.readContract({
           address: hedDep.policyVault.evmAddress,
@@ -240,35 +269,40 @@ async function main() {
         });
         if (existingAtt?.submitted && existingAtt?.triggered) {
           console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
-        } else {
-          const wLab = createWalletClient({
-            account: labAcct,
-            chain: HEDERA_TESTNET_CHAIN,
-            transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
-          });
-          const attTx = await wLab.writeContract({
-            address: hedDep.policyVault.evmAddress,
-            abi: POLICY_VAULT_V2_ABI,
-            functionName: "recordLabAttestation",
-            args: [3n, true, sl.evidenceHash, BigInt(hcs.sequenceNumber)],
-            gas: 350_000n
-          });
-          const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
-          if (attRcpt.status !== "success") {
-            throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
-          }
-          console.log(`Recorded lab attestation (${sl.name}):`, attTx);
+          continue;
         }
+        const wLab = createWalletClient({
+          account: labAcct,
+          chain: HEDERA_TESTNET_CHAIN,
+          transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
+        });
+        const attTx = await wLab.writeContract({
+          address: hedDep.policyVault.evmAddress,
+          abi: POLICY_VAULT_V2_ABI,
+          functionName: "recordLabAttestation",
+          args: [3n, true, sl.evidenceHash, BigInt(hcs.sequenceNumber)],
+          gas: 350_000n
+        });
+        const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
+        if (attRcpt.status !== "success") {
+          throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
+        }
+        console.log(`Recorded lab attestation (${sl.name}):`, attTx);
+      }
 
-        try {
-          const signRes = await submitLabScheduleSign(hClient, p3.payoutSchedule.scheduleId, labKeys[sl.index]);
-          console.log(`Submitted native ScheduleSign (${sl.name}):`, signRes);
-        } catch (signErr) {
-          const msg = String(signErr?.message || signErr);
-          if (/NO_NEW_VALID_SIGNATURES|SCHEDULE_ALREADY_EXECUTED/i.test(msg)) {
-            console.log(`ScheduleSign (${sl.name}) already recorded/executed (${msg.slice(0, 80)}); continuing.`);
-          } else {
-            throw signErr;
+      // Phase 2: Submit native Hedera ScheduleSign calls for the signing labs
+      if (!paidOut) {
+        for (const sl of signingLabs) {
+          try {
+            const signRes = await submitLabScheduleSign(hClient, p3.payoutSchedule.scheduleId, labKeys[sl.index]);
+            console.log(`Submitted native ScheduleSign (${sl.name}):`, signRes);
+          } catch (signErr) {
+            const msg = String(signErr?.message || signErr);
+            if (/NO_NEW_VALID_SIGNATURES|SCHEDULE_ALREADY_EXECUTED/i.test(msg)) {
+              console.log(`ScheduleSign (${sl.name}) already recorded/executed (${msg.slice(0, 80)}); continuing.`);
+            } else {
+              throw signErr;
+            }
           }
         }
       }
@@ -299,7 +333,7 @@ async function main() {
     const depAcct = privateKeyToAccount(normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
     const sepWal = createWalletClient({ account: depAcct, chain: sepolia, transport: sepTransport });
 
-    // 1. Relay live 2-of-3 EIP-712 TRIGGERED (1.50%) surge to Sepolia Uniswap v4 ClauseCoverHook (refreshes 24h TTL)
+    // 1. Relay live 2-of-3 EIP-712 TRIGGERED (1.50%) surge to Sepolia Uniswap v4 ClauseCoverHook (transitions CALM/ELEVATED -> TRIGGERED)
     try {
       const relay = await relayV4TriggeredQuorum({
         sepDep,
@@ -315,17 +349,24 @@ async function main() {
       console.warn("Sepolia v4 surge relay warning:", e.message);
     }
 
-    // 2. Update policy-3.clausecover.eth policy.status -> PAID_OUT on Sepolia ENSv2
+    // 2. Idempotently update policy-3.clausecover.eth policy.status -> PAID_OUT on Sepolia ENSv2
     try {
-      const tx = await sepWal.writeContract({
-        address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
-        abi: RESOLVER_SET_TEXT_ABI,
-        functionName: "setText",
-        args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
-      });
-      const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx });
-      if (rcpt.status !== "success") throw new Error(`setText reverted (tx=${tx})`);
-      console.log("Updated policy-3.clausecover.eth policy.status = PAID_OUT:", tx);
+      const curEns = await resolveSepoliaEnsv2Name("policy-3.clausecover.eth", ["policy.status"], sepPub, {
+        skipDeepVerification: true
+      }).catch(() => null);
+      if (curEns?.records?.["policy.status"] === "PAID_OUT") {
+        console.log("policy-3.clausecover.eth policy.status is ALREADY PAID_OUT; skipping duplicate setText.");
+      } else {
+        const tx = await sepWal.writeContract({
+          address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
+          abi: RESOLVER_SET_TEXT_ABI,
+          functionName: "setText",
+          args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
+        });
+        const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx });
+        if (rcpt.status !== "success") throw new Error(`setText reverted (tx=${tx})`);
+        console.log("Updated policy-3.clausecover.eth policy.status = PAID_OUT:", tx);
+      }
     } catch (e) {
       console.warn("ENSv2 policy-3 status update warning:", e.message);
     }

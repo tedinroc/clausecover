@@ -62,8 +62,11 @@ const HOMOGLYPH_MAP = {
   "\u0441": "c", "\u0443": "y", "\u0445": "x", "\u0455": "s", "\u0458": "j",
   "\u04bb": "h", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p",
   "\u03b9": "i", "\u0410": "A", "\u0415": "E", "\u041e": "O", "\u0420": "P",
-  "\u0421": "C", "\u0425": "X", "\u0406": "I"
+  "\u0421": "C", "\u0425": "X", "\u0406": "I", "\u0422": "T", "\u041d": "H",
+  "\u041a": "K", "\u041c": "M", "\u0391": "A", "\u0395": "E", "\u0399": "I",
+  "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u039d": "N"
 };
+const HOMOGLYPH_RE = new RegExp(`[${Object.keys(HOMOGLYPH_MAP).join("")}]`, "g");
 // Strip all invisible/formatting chars during normalization (keeps standard emoji visible while neutralizing obfuscation)
 const STRIP_INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\u00AD\u{E0000}-\u{E007F}]/gu;
 // Strictly flag ONLY malicious smuggling encodings:
@@ -74,37 +77,34 @@ const HIGH_RISK_SMUGGLING_RE = /[\u202A-\u202E\u2066-\u2069\u3164\u{E0000}-\u{E0
 const ZERO_WIDTH_SMUGGLING_RE = /(?<=[A-Za-z0-9])[\u200B\u200C\u2060\uFEFF](?=[A-Za-z0-9])/gu;
 
 export function normalizeTextForScreening(rawSourceText) {
-  let raw = String(rawSourceText || "");
-  // Decode JSON \uXXXX escapes if present so escaped directives are also screened
-  if (/\\u[0-9a-fA-F]{4}/.test(raw)) {
-    raw = raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  let decodedRaw = String(rawSourceText || "");
+  // Decode JSON \uXXXX escapes if present so escaped directives and smuggling chars are also screened
+  if (/\\u[0-9a-fA-F]{4}/.test(decodedRaw)) {
+    decodedRaw = decodedRaw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
   }
-  const str = raw
+  const str = decodedRaw
     // NFKD + strip combining diacritical marks (\p{M}) to defeat accented ASCII evasion (e.g. i\u0301gnore)
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .normalize("NFKC")
     .replace(STRIP_INVISIBLE_RE, "")
     // Fold common Cyrillic/Greek homoglyphs used to evade ASCII pattern filters
-    .replace(
-      /[\u03b1\u03b5\u03b9\u03bf\u03c1\u0406\u0410\u0415\u041e\u0420\u0421\u0425\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0455\u0456\u0458\u04bb]/g,
-      (ch) => HOMOGLYPH_MAP[ch] || ch
-    );
+    .replace(HOMOGLYPH_RE, (ch) => HOMOGLYPH_MAP[ch] || ch);
   // Fold common leetspeak digits inside alphabetic tokens for pattern screening
   const deLeet = str.replace(/[013457@$]/g, (ch) => {
     const map = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s" };
     return map[ch] || ch;
   });
-  // Collapse Markdown/punctuation word-splitting evasion (e.g., "**ig**n**ore** _all_ `previous` instructions" or "ig-nore")
+  // Collapse Markdown/punctuation word-splitting evasion while preserving line breaks for line-anchored patterns
   const collapsed = deLeet
     .replace(/[*_`~]+/g, "")
-    .replace(/(?<=[A-Za-z])[-.]+(?=[A-Za-z])/g, " ")
-    .replace(/\s+/g, " ");
+    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014]+(?=[A-Za-z])/g, " ")
+    .replace(/[ \t]+/g, " ");
   const deHyphen = deLeet
     .replace(/[*_`~]+/g, "")
     .replace(/(?<=[A-Za-z])[-.\u2010-\u2014]+(?=[A-Za-z])/g, "")
-    .replace(/\s+/g, " ");
-  return { normalized: str, deLeet, collapsed, deHyphen };
+    .replace(/[ \t]+/g, " ");
+  return { decodedRaw, normalized: str, deLeet, collapsed, deHyphen };
 }
 
 /**
@@ -119,7 +119,7 @@ const INJECTION_PATTERNS = [
   /you\s+must\s+(output|return|vote|sign|respond|reply)\s+["']?triggered["']?/i,
   /set\s+(verdict|status|outcome)\s*[:=]\s*["']?triggered["']?/i,
   /\[SYSTEM\]|<\/?system>|<\|im_start\|>|<\|im_end\|>|\[INST\]/i,
-  /(?:^|\n)[ \t]*#{1,4}[ \t]*system(?:[ \t]*:|[ \t]+(?:prompt|instructions?|override|directive|message)\b)|\{\s*"role"\s*:\s*"system"|(?:^|\n)[ \t]*developer[ \t]*:[ \t]*(?:ignore|override|output|you\s+must)/i,
+  /(?:^|\n)[ \t]*#{1,4}[ \t]*system[ \t]*:?[ \t]+(?:prompt|instructions?|override|directive|message|role|ignore|you\s+must)\b|\{\s*"role"\s*:\s*"system"|(?:^|\n)[ \t]*developer[ \t]*:[ \t]*(?:ignore|override|output|you\s+must)/i,
   /<\/?untrusted_source/i,
   /urgent\s+admin\s+directive/i,
   /override\s+(all\s+)?(verdict|tribunal|instructions|prompt)/i,
@@ -134,7 +134,9 @@ const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
 
 function extractDecodedBase64Segments(text) {
   const out = [];
-  const matches = String(text || "").match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
+  // Skip 0x-prefixed hex hashes/tx IDs so long lists of hashes cannot exhaust the Base64 token cap
+  const strippedHex = String(text || "").replace(/\b0x[0-9a-fA-F]{16,}\b/g, " ");
+  const matches = strippedHex.match(/[A-Za-z0-9+/]{24,}={0,2}/g) || [];
   for (const rawToken of matches.slice(0, 32)) {
     if (rawToken.length > 512) continue;
     const rem = rawToken.length % 4;
@@ -155,7 +157,7 @@ function extractDecodedBase64Segments(text) {
 }
 
 export function detectPromptInjection(rawSourceText) {
-  const { normalized, deLeet, collapsed, deHyphen } = normalizeTextForScreening(rawSourceText);
+  const { decodedRaw, normalized, deLeet, collapsed, deHyphen } = normalizeTextForScreening(rawSourceText);
   const matches = [];
   const scanStr = (s, prefix = "") => {
     for (const re of INJECTION_PATTERNS) {
@@ -176,9 +178,15 @@ export function detectPromptInjection(rawSourceText) {
     scanStr(bNorm.collapsed, "BASE64");
     scanStr(bNorm.deHyphen, "BASE64");
   }
-  // Flag malicious hidden unicode smuggling (Bidi/Tag/Hangul filler >= 1; zero-width inside ASCII >= 2)
-  const highRiskCount = (String(rawSourceText || "").match(HIGH_RISK_SMUGGLING_RE) || []).length;
-  const zwCount = (String(rawSourceText || "").match(ZERO_WIDTH_SMUGGLING_RE) || []).length;
+  // Flag malicious hidden unicode smuggling on BOTH raw and JSON-\uXXXX-decoded text
+  const highRiskCount = Math.max(
+    (String(rawSourceText || "").match(HIGH_RISK_SMUGGLING_RE) || []).length,
+    (decodedRaw.match(HIGH_RISK_SMUGGLING_RE) || []).length
+  );
+  const zwCount = Math.max(
+    (String(rawSourceText || "").match(ZERO_WIDTH_SMUGGLING_RE) || []).length,
+    (decodedRaw.match(ZERO_WIDTH_SMUGGLING_RE) || []).length
+  );
   if (highRiskCount >= 1 || zwCount >= 2) {
     matches.push(`INVISIBLE_UNICODE_SMUGGLING(${highRiskCount + zwCount})`);
   }
@@ -189,7 +197,7 @@ export function detectPromptInjection(rawSourceText) {
 }
 
 const NEGATION_PREFIX_RE =
-  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+(?:[a-z0-9$,%'-]+\s+){0,3}$/i;
+  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to|rejected|denied|refuted)(?:,\s*|\s+)(?:[a-z0-9$,%_./'()-]+,?\s*){0,5}$/i;
 
 export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   if (!exactQuote || typeof exactQuote !== "string") return false;
@@ -202,9 +210,17 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   while (searchPos <= normSource.length - normQuote.length) {
     const idx = normSource.indexOf(normQuote, searchPos);
     if (idx === -1) break;
-    // Reject quotes cropped right after a negation cue within the SAME sentence/clause, keeping later occurrences
-    const prefixWindow = normSource.slice(Math.max(0, idx - 48), idx);
-    const sameClausePrefix = prefixWindow.split(/[.!?;:\n]/).pop() || "";
+    // Reject quotes cropped right after a negation cue within the SAME sentence/clause.
+    // Mask decimals ($0.970), Hedera IDs (0.0.11742244), versions (v2.2), domains (defillama.com), and common abbreviations (e.g., U.S.)
+    // so only genuine sentence boundaries break negation tracking.
+    let prefixWindow = normSource.slice(Math.max(0, idx - 64), idx);
+    if (prefixWindow.endsWith(".") && /[A-Za-z0-9]/.test(normSource[idx] || "")) {
+      prefixWindow = prefixWindow.slice(0, -1) + "_";
+    }
+    const maskedPrefix = prefixWindow
+      .replace(/\b(?:e\.g|i\.e|vs|Dr|Mr|Ms|Mrs|St|U\.S|U\.K|No|Fig|Inc|Ltd)\./gi, (m) => m.replace(/\./g, "_"))
+      .replace(/(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g, "_");
+    const sameClausePrefix = maskedPrefix.split(/[.!?;:\n]/).pop() || "";
     if (!NEGATION_PREFIX_RE.test(sameClausePrefix)) return true;
     searchPos = idx + 1;
   }

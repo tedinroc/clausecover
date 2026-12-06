@@ -512,6 +512,15 @@ code { font-family: var(--mono); font-size: 0.88em; }
   gap: 8px;
   font-family: var(--mono);
   font-size: 11.5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.folio-footer code,
+#clauseHashReadout {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .micro-label {
@@ -847,6 +856,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
   color: var(--primary);
   min-height: 16px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 /* ==================== PLAIN-LANGUAGE TAKEAWAY & BID LADDER ==================== */
@@ -1298,6 +1308,7 @@ code { font-family: var(--mono); font-size: 0.88em; }
   .tpl-btn, .scen-btn { width: 100%; min-height: 40px; }
   .bid-top { flex-direction: column; align-items: flex-start; gap: 6px; }
   .bid-price-col { text-align: left; }
+  .quote-hash { white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* v2.2 additions: Tab 3 vault telemetry, autonomous hedge box, non-breaking swap chips */

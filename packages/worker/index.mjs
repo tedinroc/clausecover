@@ -784,15 +784,24 @@ export default {
 
         if (portRes.status === "fulfilled" && portRes.value?.ok) {
           const port = portRes.value;
-          const exposureNum = Number(vaultLive?.underwriterStats?.activeExposureHbar || 0);
+          const vaultOk = Boolean(vaultLive && !vaultLive.error && vaultLive.underwriterStats);
+          const exposureNum = vaultOk ? Number(vaultLive.underwriterStats.activeExposureHbar) : null;
           const whbarSaucePool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("SAUCE"));
           const usdcDaiPool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("USDC"));
           const spot = Number(whbarSaucePool?.impliedSpot || 0);
           const usdcSpot = Number(usdcDaiPool?.impliedSpot || 0);
-          const usdcDevBps = usdcSpot > 0 ? Math.round(Math.abs(usdcSpot - 1.0) * 10_000) : 0;
+          const usdcDevBps = usdcSpot > 0 ? Math.round(Math.abs(usdcSpot - 1.0) * 10_000) : null;
           const sauceHbarEq = spot > 0 ? port.sauceBalance / spot : null;
-          const curRatio = sauceHbarEq !== null && exposureNum > 0 ? Number(((sauceHbarEq / exposureNum) * 100).toFixed(1)) : null;
-          const tgtRatio = Math.min(50, 25 + (usdcDevBps >= 20 ? 10 : 0) + (exposureNum >= 0.4 ? 10 : 0));
+          const curRatio =
+            sauceHbarEq !== null && exposureNum !== null && exposureNum > 0
+              ? Number(((sauceHbarEq / exposureNum) * 100).toFixed(1))
+              : null;
+          const tgtRatio =
+            exposureNum === null
+              ? null
+              : exposureNum <= 0
+              ? 0
+              : Math.min(50, 25 + ((usdcDevBps ?? 0) >= 20 ? 10 : 0) + (exposureNum >= 0.4 ? 10 : 0));
           treasuryPortfolio = {
             accountId: port.accountId,
             hbarBalance: port.hbarBalance.toFixed(4),
