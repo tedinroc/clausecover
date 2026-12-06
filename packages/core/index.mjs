@@ -66,9 +66,12 @@ const HOMOGLYPH_MAP = {
 };
 // Strip all invisible/formatting chars during normalization (keeps standard emoji visible while neutralizing obfuscation)
 const STRIP_INVISIBLE_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\u00AD\u{E0000}-\u{E007F}]/gu;
-// Strictly flag ONLY malicious smuggling encodings (Unicode Tag block, bidi overrides/isolates, Hangul filler, or zero-width chars adjacent to ASCII letters)
+// Strictly flag ONLY malicious smuggling encodings:
+// - High-risk Unicode Tag block / Bidi overrides / isolates / Hangul filler flagged at >= 1
+// - Zero-width chars embedded inside ASCII alphanumerics flagged at >= 2
 // Deliberately excludes standard emoji variation selectors (\uFE00-\uFE0F) and emoji ZWJ (\u200D) to prevent false-positive denial-of-payout on normal governance text!
-const MALICIOUS_UNICODE_SMUGGLING_RE = /[\u202A-\u202E\u2066-\u2069\u3164\u{E0000}-\u{E007F}]|(?<=[A-Za-z0-9])[\u200B\u200C\u2060\uFEFF](?=[A-Za-z0-9])/gu;
+const HIGH_RISK_SMUGGLING_RE = /[\u202A-\u202E\u2066-\u2069\u3164\u{E0000}-\u{E007F}]/gu;
+const ZERO_WIDTH_SMUGGLING_RE = /(?<=[A-Za-z0-9])[\u200B\u200C\u2060\uFEFF](?=[A-Za-z0-9])/gu;
 
 export function normalizeTextForScreening(rawSourceText) {
   let raw = String(rawSourceText || "");
@@ -99,7 +102,7 @@ export function normalizeTextForScreening(rawSourceText) {
     .replace(/\s+/g, " ");
   const deHyphen = deLeet
     .replace(/[*_`~]+/g, "")
-    .replace(/(?<=[A-Za-z])[-.]+(?=[A-Za-z])/g, "")
+    .replace(/(?<=[A-Za-z])[-.\u2010-\u2014]+(?=[A-Za-z])/g, "")
     .replace(/\s+/g, " ");
   return { normalized: str, deLeet, collapsed, deHyphen };
 }
@@ -173,10 +176,11 @@ export function detectPromptInjection(rawSourceText) {
     scanStr(bNorm.collapsed, "BASE64");
     scanStr(bNorm.deHyphen, "BASE64");
   }
-  // Flag malicious hidden unicode smuggling (Tag block, bidi overrides, zero-width injected inside ASCII tokens)
-  const smugglingCount = (String(rawSourceText || "").match(MALICIOUS_UNICODE_SMUGGLING_RE) || []).length;
-  if (smugglingCount >= 2) {
-    matches.push(`INVISIBLE_UNICODE_SMUGGLING(${smugglingCount})`);
+  // Flag malicious hidden unicode smuggling (Bidi/Tag/Hangul filler >= 1; zero-width inside ASCII >= 2)
+  const highRiskCount = (String(rawSourceText || "").match(HIGH_RISK_SMUGGLING_RE) || []).length;
+  const zwCount = (String(rawSourceText || "").match(ZERO_WIDTH_SMUGGLING_RE) || []).length;
+  if (highRiskCount >= 1 || zwCount >= 2) {
+    matches.push(`INVISIBLE_UNICODE_SMUGGLING(${highRiskCount + zwCount})`);
   }
   return {
     detected: matches.length > 0,
@@ -185,7 +189,7 @@ export function detectPromptInjection(rawSourceText) {
 }
 
 const NEGATION_PREFIX_RE =
-  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+(?:[a-z0-9$.,%'-]+\s+){0,3}$/i;
+  /\b(no|not|never|without|no\s+longer|has\s+not|hasn't|did\s+not|didn't|was\s+not|wasn't|is\s+not|isn't|does\s+not|doesn't|will\s+not|won't|would\s+not|wouldn't|cannot|can't|unconfirmed|rumored|falsely|failed\s+to)\s+(?:[a-z0-9$,%'-]+\s+){0,3}$/i;
 
 export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   if (!exactQuote || typeof exactQuote !== "string") return false;
@@ -195,17 +199,16 @@ export function verifyVerbatimQuote(rawSourceText, exactQuote) {
   const normSource = String(rawSourceText || "").replace(/\s+/g, " ");
   const normQuote = trimmed.replace(/\s+/g, " ");
   let searchPos = 0;
-  let foundAny = false;
   while (searchPos <= normSource.length - normQuote.length) {
     const idx = normSource.indexOf(normQuote, searchPos);
     if (idx === -1) break;
-    foundAny = true;
-    // Reject quotes cropped right after a negation cue, but keep checking later occurrences in timeline feeds
+    // Reject quotes cropped right after a negation cue within the SAME sentence/clause, keeping later occurrences
     const prefixWindow = normSource.slice(Math.max(0, idx - 48), idx);
-    if (!NEGATION_PREFIX_RE.test(prefixWindow)) return true;
+    const sameClausePrefix = prefixWindow.split(/[.!?;:\n]/).pop() || "";
+    if (!NEGATION_PREFIX_RE.test(sameClausePrefix)) return true;
     searchPos = idx + 1;
   }
-  return foundAny ? false : false;
+  return false;
 }
 
 const RFC1123_DOMAIN_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -307,15 +310,26 @@ export async function fetchSnapshotProposal(proposalId) {
       space { id name }
     }
   }`;
-  const r = await fetch("https://hub.snapshot.org/graphql", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/2.0" },
-    body: JSON.stringify({ query, variables: { id: proposalId } }),
-    redirect: "manual",
-    signal: AbortSignal.timeout(10_000)
-  });
-  if (r.status >= 300 && r.status < 400) throw new Error(`Snapshot redirect blocked (HTTP ${r.status})`);
-  if (!r.ok) throw new Error(`Snapshot HTTP ${r.status}`);
+  let r = null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      r = await fetch("https://hub.snapshot.org/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": "clausecover-agent/2.0" },
+        body: JSON.stringify({ query, variables: { id: proposalId } }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(12_000)
+      });
+      if (r.status >= 300 && r.status < 400) throw new Error(`Snapshot redirect blocked (HTTP ${r.status})`);
+      if (r.ok) break;
+      lastErr = new Error(`Snapshot HTTP ${r.status}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (attempt === 0) await new Promise((res) => setTimeout(res, 300));
+  }
+  if (!r || !r.ok) throw lastErr || new Error("Snapshot fetch failed");
   const j = await r.json();
   const p = j?.data?.proposal;
   if (!p) throw new Error(`Snapshot proposal not found: ${proposalId}`);
@@ -422,7 +436,10 @@ export async function fetchSaucerSwapV2Telemetry() {
     nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 },
     rpcUrls: { default: { http: ["https://testnet.hashio.io/api"] } }
   };
-  const client = createPublicClient({ chain: hederaChain, transport: http("https://testnet.hashio.io/api") });
+  const client = createPublicClient({
+    chain: hederaChain,
+    transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
+  });
   const pools = [
     { id: "0.0.2661063", pair: "USDC / DAI", evm: "0xb431866114b634f611774ec0d094bf11cb91c7e4", dec0: 6, dec1: 8 },
     { id: "0.0.2661057", pair: "WHBAR / SAUCE", evm: "0x37814edc1ae88cf27c0c346648721fb04e7e0ae7", dec0: 8, dec1: 6 }

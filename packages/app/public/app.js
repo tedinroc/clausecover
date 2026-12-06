@@ -180,6 +180,7 @@ function renderRfqStatusLine() {
   const st = state.rfqStatusState;
   if (st.type === "done") setStatusLine(el, t("status_rfq_done", st.params), false);
   else if (st.type === "adverse") setStatusLine(el, t("status_rfq_adverse"), false);
+  else if (st.type === "injection") setStatusLine(el, t("status_rfq_injection"), true);
   else if (st.type === "declined") setStatusLine(el, t("status_rfq_declined"), false);
   else if (st.type === "bind_done") setStatusLine(el, t("status_bind_done", st.params), false);
   else if (st.type === "error") setStatusLine(el, st.raw || t("status_rfq_error", st.params), true);
@@ -224,6 +225,7 @@ function applyTranslations(lang) {
   if (state.status) {
     renderV4Section(state.status);
     renderProofs(state.status);
+    renderTreasuryTelemetry(state.status.treasuryPortfolio);
   }
   if (state.lastEnsData) renderEnsView(state.lastEnsData);
 }
@@ -618,7 +620,22 @@ $("claimPolicySelect")?.addEventListener("change", async () => {
   }
 });
 
-async function loadStatus() {
+function renderTreasuryTelemetry(tp) {
+  const el = $("tab3TreasuryTelemetry");
+  if (!el) return;
+  if (!tp || tp.sauceBalance == null) {
+    el.textContent = t("hedge_telemetry_loading");
+    return;
+  }
+  const ratioStr = tp.currentHedgeRatioPct != null ? `${tp.currentHedgeRatioPct}%` : "N/A";
+  el.textContent = t("hedge_telemetry_fmt", {
+    sauce: tp.sauceBalance,
+    cur: ratioStr,
+    tgt: `${tp.targetHedgeRatioPct}%`
+  });
+}
+
+async function loadStatus(retryAttempt = 0) {
   try {
     const r = await fetch("/api/status");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -642,19 +659,26 @@ async function loadStatus() {
       $("statPremiums").textContent = `${data.vaultLive.underwriterStats.totalPremiumsEarnedHbar} HBAR`;
       if ($("tab3ActiveExposure")) $("tab3ActiveExposure").textContent = `${activeExp} HBAR`;
       if ($("tab3GasTank")) $("tab3GasTank").textContent = `${data.vaultLive.availableGasTankHbar} HBAR`;
+    } else if (retryAttempt < 1) {
+      setTimeout(() => loadStatus(retryAttempt + 1), 1500);
     }
 
+    renderTreasuryTelemetry(data.treasuryPortfolio);
     renderV4Section(data);
     renderPolicySelect();
     renderProofs(data);
     renderFlagshipBanner();
     if (state.lastEnsData) renderEnsView(state.lastEnsData);
   } catch (err) {
-    if ($("proofsList")) $("proofsList").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;
+    if (retryAttempt < 1) {
+      setTimeout(() => loadStatus(retryAttempt + 1), 1500);
+    } else if ($("proofsList")) {
+      $("proofsList").innerHTML = `<div class="ledger-empty status-error">${esc(err.message)}</div>`;
+    }
   }
 }
 
-async function loadLiveEvents() {
+async function loadLiveEvents(retryAttempt = 0) {
   try {
     const r = await fetch("/api/events/live");
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -663,8 +687,12 @@ async function loadLiveEvents() {
       state.flagshipProposal = data.flagship.proposal;
       $("flagshipTitle").textContent = data.flagship.proposal.title;
       renderFlagshipBanner();
+    } else if (retryAttempt < 1) {
+      setTimeout(() => loadLiveEvents(retryAttempt + 1), 1500);
     }
-  } catch {}
+  } catch {
+    if (retryAttempt < 1) setTimeout(() => loadLiveEvents(retryAttempt + 1), 1500);
+  }
 }
 
 // ==================== 8. TAB 01: LIVE 3-LAB RFQ & ON-CHAIN BIND ====================
@@ -705,7 +733,11 @@ function renderQuotes(rfq) {
     if (takeaway) {
       takeaway.className = "takeaway-strip takeaway-warn";
       takeaway.textContent =
-        rfq.summaryReason === "ADVERSE_SELECTION" ? t("takeaway_adverse") : t("takeaway_decline");
+        rfq.summaryReason === "PROMPT_INJECTION"
+          ? t("takeaway_injection")
+          : rfq.summaryReason === "ADVERSE_SELECTION"
+          ? t("takeaway_adverse")
+          : t("takeaway_decline");
     }
   }
 
@@ -882,6 +914,8 @@ $("btnRequestRfq").addEventListener("click", async () => {
           ensCount
         }
       };
+    } else if (data.rfq.summaryReason === "PROMPT_INJECTION") {
+      state.rfqStatusState = { type: "injection", params: {} };
     } else if (data.rfq.summaryReason === "ADVERSE_SELECTION") {
       state.rfqStatusState = { type: "adverse", params: {} };
     } else if (data.rfq.summaryReason === "PROVIDER_ERROR") {
@@ -1739,12 +1773,16 @@ $("btnHederaAgentHedge")?.addEventListener("click", async () => {
         ? ` · ${esc(t("hedge_ratio_fmt", { cur: ps.currentHedgeRatioPct, tgt: ps.targetHedgeRatioPct }))}`
         : "";
     const txHtml = ex?.hashscanTxUrl
-      ? `${esc(t("hedge_swapped_fmt", { inAmt: ex.amountInHbar, outAmt: ex.actualSauceOut || ex.expectedSauceOut }))}<a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
+      ? ex.direction === "UNWIND"
+        ? `${esc(t("hedge_unwound_fmt", { inAmt: ex.actualSauceSpent || ex.amountInSauce, outAmt: ex.actualWhbarOut || ex.expectedWhbarOut }))}<a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
+        : `${esc(t("hedge_swapped_fmt", { inAmt: ex.amountInHbar, outAmt: ex.actualSauceOut || ex.expectedSauceOut }))}<a href="${safeHttpsUrl(ex.hashscanTxUrl)}" target="_blank" rel="noreferrer">HashScan ↗</a>`
       : ex?.error
       ? ` · ${esc(ex.error)}`
       : "";
     const hcsHtml = data.hcsRecord?.sequenceNumber ? ` · HCS #${esc(data.hcsRecord.sequenceNumber)}` : "";
     statusEl.innerHTML = `<strong>${esc(dec.action)}</strong> (${esc(data.agent?.lab)} ${esc(data.agent?.model)}${ratioHtml}): ${esc(dec.reasoning)}${txHtml}${hcsHtml}`;
+    if (ps) renderTreasuryTelemetry(ps);
+    if (ex?.executed) loadStatus();
     if (data.hcsRecord?.sequenceNumber) await loadHcsMessages();
   } catch (err) {
     stopTimer();

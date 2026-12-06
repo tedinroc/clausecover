@@ -19,20 +19,26 @@ export const SAUCE_EVM = "0x0000000000000000000000000000000000120f46"; // 0.0.11
 export const SAUCE_TOKEN_ID = "0.0.1183558";
 export const TREASURY_ACCOUNT_ID = "0.0.11694773";
 const MAX_AUTONOMOUS_HEDGE_HBAR = 0.02;
+const MAX_AUTONOMOUS_UNWIND_SAUCE = 1.0;
 
 const SAUCERSWAP_ROUTER_ABI = parseAbi([
   "function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)"
 ]);
+const ERC20_APPROVE_ABI = parseAbi([
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)"
+]);
 
 const HedgeDecisionSchema = z.object({
-  action: z.enum(["HEDGE", "HOLD", "DE_RISK_HOLD"]),
+  action: z.enum(["HEDGE", "HOLD", "DE_RISK_UNWIND", "DE_RISK_HOLD"]),
   hedge_hbar: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_HEDGE_HBAR).catch(0),
+  unwind_sauce: z.coerce.number().finite().min(0).max(MAX_AUTONOMOUS_UNWIND_SAUCE).catch(0),
   slippage_bps: z.coerce.number().int().min(50).max(500).catch(200),
   risk_assessment: z.enum(["LOW", "ELEVATED", "HIGH"]).catch("ELEVATED"),
   reasoning: z.coerce
     .string()
     .transform((s) => s.slice(0, 420))
-    .catch("Evaluated live vault exposure, current SAUCE hedge ratio, and SaucerSwap V2 pool conditions.")
+    .catch("Evaluated live vault exposure, current SAUCE reserve ratio, and SaucerSwap V2 pool conditions.")
 });
 
 /**
@@ -41,50 +47,50 @@ const HedgeDecisionSchema = z.object({
  */
 export async function fetchHederaTreasuryPortfolio(accountId = TREASURY_ACCOUNT_ID) {
   const mirror = "https://testnet.mirrornode.hedera.com";
-  try {
-    const [acctRes, tokRes] = await Promise.all([
-      fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}`, { signal: AbortSignal.timeout(6_000) }),
-      fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}/tokens?token.id=${SAUCE_TOKEN_ID}`, {
-        signal: AbortSignal.timeout(6_000)
-      })
-    ]);
-    if (!acctRes.ok || !tokRes.ok) {
-      return {
-        ok: false,
-        accountId,
-        hbarBalance: null,
-        sauceBalance: null,
-        sauceRaw: null,
-        error: `Mirror Node HTTP error (account=${acctRes.status}, tokens=${tokRes.status})`
-      };
+  let lastErr = "Mirror Node fetch failed";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const [acctRes, tokRes] = await Promise.all([
+        fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}`, { signal: AbortSignal.timeout(9_000) }),
+        fetch(`${mirror}/api/v1/accounts/${encodeURIComponent(accountId)}/tokens?token.id=${SAUCE_TOKEN_ID}`, {
+          signal: AbortSignal.timeout(9_000)
+        })
+      ]);
+      if (!acctRes.ok || !tokRes.ok) {
+        lastErr = `Mirror Node HTTP error (account=${acctRes.status}, tokens=${tokRes.status})`;
+      } else {
+        const acctJson = await acctRes.json();
+        const tokJson = await tokRes.json();
+        const hbarTinybars = Number(acctJson?.balance?.balance ?? NaN);
+        if (!Number.isFinite(hbarTinybars)) {
+          lastErr = "Invalid Mirror Node balance payload";
+        } else {
+          const sauceEntry = Array.isArray(tokJson?.tokens)
+            ? tokJson.tokens.find((t) => t.token_id === SAUCE_TOKEN_ID) || tokJson.tokens[0]
+            : null;
+          const sauceRaw = Number(sauceEntry?.balance ?? 0);
+          return {
+            ok: true,
+            accountId,
+            hbarBalance: hbarTinybars / 1e8,
+            sauceBalance: sauceRaw / 1e6,
+            sauceRaw
+          };
+        }
+      }
+    } catch (err) {
+      lastErr = err.message;
     }
-    const acctJson = await acctRes.json();
-    const tokJson = await tokRes.json();
-    const hbarTinybars = Number(acctJson?.balance?.balance ?? NaN);
-    if (!Number.isFinite(hbarTinybars)) {
-      return { ok: false, accountId, hbarBalance: null, sauceBalance: null, sauceRaw: null, error: "Invalid Mirror Node balance payload" };
-    }
-    const sauceEntry = Array.isArray(tokJson?.tokens)
-      ? tokJson.tokens.find((t) => t.token_id === SAUCE_TOKEN_ID) || tokJson.tokens[0]
-      : null;
-    const sauceRaw = Number(sauceEntry?.balance ?? 0);
-    return {
-      ok: true,
-      accountId,
-      hbarBalance: hbarTinybars / 1e8,
-      sauceBalance: sauceRaw / 1e6,
-      sauceRaw
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      accountId,
-      hbarBalance: null,
-      sauceBalance: null,
-      sauceRaw: null,
-      error: err.message
-    };
+    if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
   }
+  return {
+    ok: false,
+    accountId,
+    hbarBalance: null,
+    sauceBalance: null,
+    sauceRaw: null,
+    error: lastErr
+  };
 }
 
 /**
@@ -134,27 +140,33 @@ export async function runAutonomousTreasuryHedge({
   const hbarBalance = portfolioBefore.ok ? Number(portfolioBefore.hbarBalance) : null;
   const sauceValueInHbar = telemetryHealthy ? sauceBalance / whbarSauceSpot : null;
   const currentHedgeRatioPct =
-    telemetryHealthy && exposure > 0 ? (sauceValueInHbar / exposure) * 100 : telemetryHealthy ? 0 : null;
+    telemetryHealthy && exposure > 0 ? (sauceValueInHbar / exposure) * 100 : null;
 
   // Reference reserve diversification band (25% base, +10% if USDC/DAI stress >= 20 bps, +10% if exposure >= 0.40 HBAR, max 50%)
   const targetHedgeRatioPct = Math.min(
     50,
     25 + ((usdcDaiDeviationBps ?? 0) >= 20 ? 10 : 0) + (exposure >= 0.4 ? 10 : 0)
   );
+  const targetSauceValueHbar = (targetHedgeRatioPct / 100) * exposure;
   const hedgeGapHbar =
-    telemetryHealthy ? Math.max(0, (targetHedgeRatioPct / 100) * exposure - sauceValueInHbar) : 0;
+    telemetryHealthy && exposure > 0 ? Math.max(0, targetSauceValueHbar - sauceValueInHbar) : 0;
+  const excessSauce =
+    telemetryHealthy && whbarSauceSpot > 0
+      ? Math.max(0, sauceBalance - targetSauceValueHbar * whbarSauceSpot)
+      : 0;
 
   const systemPrompt = [
-    "You are ClauseCover Treasury Risk Agent (actuary.clausecover.eth, ERC-8004 #267) managing Hedera PolicyVaultV2 treasury reserve diversification on SaucerSwap V2.",
+    "You are ClauseCover Bidirectional Treasury Risk Agent (actuary.clausecover.eth, ERC-8004 #267) managing Hedera PolicyVaultV2 treasury reserve diversification on SaucerSwap V2.",
     "Weigh ALL live on-chain signals together: active locked HBAR policy exposure, Mirror Node SAUCE & HBAR reserve balances, current SAUCE reserve ratio vs the reference target band, USDC/DAI stablecoin peg stress, WHBAR/SAUCE pool liquidity/unlock state, and HIP-1215 gas tank headroom.",
-    "Use your own risk judgment to choose one action:",
-    '- "HEDGE": diversify a prudent slice (0.005 to 0.02 HBAR) into SAUCE when reserve allocation sits materially below the risk-adjusted target band, pool liquidity is unlocked, and gas/HBAR buffers are healthy.',
-    '- "HOLD": keep current reserves unchanged when allocation is reasonably balanced, exposure is low, or telemetry/gas headroom warrants caution.',
-    '- "DE_RISK_HOLD": halt further buys and flag an unwind review when SAUCE concentration exceeds the target band or pool conditions look stressed.',
+    "Use your own risk judgment to choose one bidirectional action:",
+    '- "HEDGE": swap a prudent slice (0.005 to 0.02 HBAR) WHBAR -> SAUCE when active exposure > 0, reserve allocation sits materially below the target band, pool liquidity is unlocked, and gas/HBAR buffers are healthy.',
+    '- "HOLD": keep current reserves unchanged when allocation is balanced near target or telemetry/gas headroom warrants caution.',
+    '- "DE_RISK_UNWIND": swap a prudent slice (0.10 to 1.00 SAUCE) SAUCE -> WHBAR back into HBAR reserves when SAUCE reserve concentration sits materially above the target band (e.g. after a policy settles/expires and exposure drops).',
     "Return ONLY raw JSON (no markdown):",
     "{",
-    '  "action": "HEDGE" | "HOLD" | "DE_RISK_HOLD",',
+    '  "action": "HEDGE" | "HOLD" | "DE_RISK_UNWIND",',
     '  "hedge_hbar": number (0.005 to 0.02 if HEDGE, else 0),',
+    '  "unwind_sauce": number (0.10 to 1.00 if DE_RISK_UNWIND, else 0),',
     '  "slippage_bps": integer (50 to 300),',
     '  "risk_assessment": "LOW" | "ELEVATED" | "HIGH",',
     '  "reasoning": string (1-2 concise sentences citing exposure, current vs target reserve ratio, and SaucerSwap V2 conditions)',
@@ -167,12 +179,12 @@ export async function runAutonomousTreasuryHedge({
     `- Isolated HIP-1215 Gas Tank: ${gasTank.toFixed(4)} HBAR`,
     `- Treasury Wallet (${TREASURY_ACCOUNT_ID}) HBAR Balance: ${portfolioBefore.ok ? hbarBalance.toFixed(4) : "UNAVAILABLE (fail-closed)"} HBAR`,
     `- Treasury Wallet SAUCE (${SAUCE_TOKEN_ID}) Balance: ${portfolioBefore.ok ? sauceBalance.toFixed(4) : "UNAVAILABLE"} SAUCE (${sauceValueInHbar !== null ? `~${sauceValueInHbar.toFixed(4)} HBAR eq.` : "spot unavailable"})`,
-    `- Current SAUCE Reserve Ratio: ${currentHedgeRatioPct !== null ? `${currentHedgeRatioPct.toFixed(1)}%` : "UNAVAILABLE"} vs Reference Target: ${targetHedgeRatioPct.toFixed(1)}% (Gap: ${hedgeGapHbar.toFixed(4)} HBAR)`,
+    `- Current SAUCE Reserve Ratio: ${currentHedgeRatioPct !== null ? `${currentHedgeRatioPct.toFixed(1)}%` : exposure <= 0 ? "N/A (0 exposure)" : "UNAVAILABLE"} vs Reference Target: ${targetHedgeRatioPct.toFixed(1)}% (Underweight Gap: ${hedgeGapHbar.toFixed(4)} HBAR | Overweight Excess: ${excessSauce.toFixed(2)} SAUCE)`,
     `- Live SaucerSwap V2 USDC/DAI Spot: ${usdcDaiSpot > 0 ? usdcDaiSpot.toFixed(4) : "unavailable"} (Peg Deviation: ${usdcDaiDeviationBps !== null ? `${usdcDaiDeviationBps} bps` : "unavailable"})`,
     `- Live SaucerSwap V2 WHBAR/SAUCE Spot: ${whbarSauceSpot > 0 ? whbarSauceSpot.toFixed(4) : "UNAVAILABLE"} SAUCE/HBAR (Unlocked: ${whbarSauceUnlocked})`,
     `- Total Vault Policies Bound: ${totalPoliciesBound}`,
     `- SaucerSwap Summary: ${poolSummary}`,
-    `- Hard Code Guardrail: fail-closed if Mirror Node or slot0 unavailable; max ${MAX_AUTONOMOUS_HEDGE_HBAR} HBAR per execution; slippage 50-500 bps`
+    `- Hard Code Guardrails: fail-closed if Mirror Node or slot0 unavailable; HEDGE <= ${MAX_AUTONOMOUS_HEDGE_HBAR} HBAR; DE_RISK_UNWIND <= ${MAX_AUTONOMOUS_UNWIND_SAUCE} SAUCE; slippage 50-500 bps`
   ].join("\n");
 
   let llmRes = null;
@@ -208,23 +220,27 @@ export async function runAutonomousTreasuryHedge({
       decision = {
         action: "HOLD",
         hedge_hbar: 0,
+        unwind_sauce: 0,
         slippage_bps: 200,
         risk_assessment: "ELEVATED",
         reasoning: "Fail-closed: live Hedera Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable or locked; halting autonomous swaps."
       };
-    } else if (currentHedgeRatioPct > targetHedgeRatioPct + 10) {
+    } else if ((exposure <= 0 && sauceBalance >= 0.25) || (currentHedgeRatioPct !== null && currentHedgeRatioPct > targetHedgeRatioPct + 10 && excessSauce >= 0.15)) {
+      const unwindAmt = Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, Math.max(0.15, Number((excessSauce * 0.5).toFixed(2))));
       decision = {
-        action: "DE_RISK_HOLD",
+        action: "DE_RISK_UNWIND",
         hedge_hbar: 0,
+        unwind_sauce: Math.min(unwindAmt, Number(sauceBalance.toFixed(2))),
         slippage_bps: 200,
         risk_assessment: (usdcDaiDeviationBps ?? 0) >= 20 ? "HIGH" : "ELEVATED",
-        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) exceeds target (${targetHedgeRatioPct.toFixed(1)}%); holding and flagging unwind review.`
+        reasoning: `SAUCE reserve ratio (${currentHedgeRatioPct !== null ? currentHedgeRatioPct.toFixed(1) + "%" : "overweight on 0 exposure"}) exceeds target (${targetHedgeRatioPct.toFixed(1)}%); unwinding ${unwindAmt.toFixed(2)} SAUCE back to WHBAR.`
       };
     } else if (exposure > 0.05 && hedgeGapHbar >= 0.005) {
       const sized = Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, Number(hedgeGapHbar.toFixed(3))));
       decision = {
         action: "HEDGE",
         hedge_hbar: sized,
+        unwind_sauce: 0,
         slippage_bps: 200,
         risk_assessment: (usdcDaiDeviationBps ?? 0) >= 20 ? "HIGH" : "ELEVATED",
         reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) sits below target (${targetHedgeRatioPct.toFixed(1)}%) across ${exposure.toFixed(4)} HBAR exposure; rebalancing ${sized.toFixed(4)} HBAR into SAUCE.`
@@ -233,111 +249,226 @@ export async function runAutonomousTreasuryHedge({
       decision = {
         action: "HOLD",
         hedge_hbar: 0,
+        unwind_sauce: 0,
         slippage_bps: 150,
         risk_assessment: "LOW",
-        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct.toFixed(1)}%) is within target band (${targetHedgeRatioPct.toFixed(1)}%); holding existing allocation.`
+        reasoning: `Current SAUCE reserve ratio (${currentHedgeRatioPct !== null ? currentHedgeRatioPct.toFixed(1) + "%" : "0 exposure"}) is within target band (${targetHedgeRatioPct.toFixed(1)}%); holding existing allocation.`
       };
     }
   }
 
-  // Enforce hard code guardrails regardless of LLM output (fail-closed on missing telemetry or over-hedged cap)
-  const telemetryFailClosed = !telemetryHealthy && decision.action === "HEDGE";
+  // Enforce hard code guardrails regardless of LLM output (fail-closed on missing telemetry, zero exposure, zero notional, or over-hedged cap)
+  const rawAction = decision.action === "DE_RISK_HOLD" ? "DE_RISK_UNWIND" : decision.action;
+  const telemetryFailClosed = !telemetryHealthy && (rawAction === "HEDGE" || rawAction === "DE_RISK_UNWIND");
+  const zeroExposureBlocked = telemetryHealthy && exposure <= 0 && rawAction === "HEDGE";
   const overHedgedCapTriggered =
-    telemetryHealthy && currentHedgeRatioPct > targetHedgeRatioPct + 15 && decision.action === "HEDGE";
-  const effectiveAction = telemetryFailClosed
-    ? "HOLD"
-    : overHedgedCapTriggered
-    ? "DE_RISK_HOLD"
-    : decision.action;
-  const cappedHbar =
-    effectiveAction === "HEDGE"
-      ? Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, Number(decision.hedge_hbar || 0.01)))
-      : 0;
+    telemetryHealthy &&
+    currentHedgeRatioPct !== null &&
+    currentHedgeRatioPct > targetHedgeRatioPct + 15 &&
+    rawAction === "HEDGE";
+
+  let effectiveAction = rawAction;
+  if (telemetryFailClosed || zeroExposureBlocked) {
+    effectiveAction = "HOLD";
+  } else if (overHedgedCapTriggered) {
+    effectiveAction = excessSauce >= 0.15 && sauceBalance >= 0.2 ? "DE_RISK_UNWIND" : "HOLD";
+  }
+
+  let cappedHbar = 0;
+  let cappedSauce = 0;
+  if (effectiveAction === "HEDGE") {
+    const reqHbar = Number(decision.hedge_hbar || 0);
+    if (reqHbar <= 0) {
+      effectiveAction = "HOLD";
+    } else {
+      cappedHbar = Math.min(MAX_AUTONOMOUS_HEDGE_HBAR, Math.max(0.005, reqHbar));
+    }
+  } else if (effectiveAction === "DE_RISK_UNWIND") {
+    const reqSauce =
+      overHedgedCapTriggered || decision.action === "DE_RISK_HOLD"
+        ? Math.max(0.2, Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, Number((excessSauce * 0.5).toFixed(2))))
+        : Number(decision.unwind_sauce || 0);
+    if (reqSauce <= 0 || !portfolioBefore.ok || sauceBalance < 0.1) {
+      effectiveAction = "HOLD";
+    } else {
+      cappedSauce = Math.min(MAX_AUTONOMOUS_UNWIND_SAUCE, Math.min(sauceBalance, Math.max(0.1, reqSauce)));
+    }
+  }
 
   let execution = null;
-  if (effectiveAction === "HEDGE" && executeSwap && deployerPrivateKey) {
+  if ((effectiveAction === "HEDGE" || effectiveAction === "DE_RISK_UNWIND") && executeSwap && deployerPrivateKey) {
     try {
       const cleanKey = normalizePrivateKey(deployerPrivateKey);
       const account = privateKeyToAccount(cleanKey);
-      const transport = http("https://testnet.hashio.io/api");
+      const transport = http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 10_000 });
       const publicClient = createPublicClient({ chain: HEDERA_TESTNET_CHAIN, transport });
       const walletClient = createWalletClient({ account, chain: HEDERA_TESTNET_CHAIN, transport });
-
-      const amountInTinybars = BigInt(Math.round(cappedHbar * 1e8));
-      const valueWeibars = amountInTinybars * 10_000_000_000n;
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-      const swapPath = encodePacked(["address", "uint24", "address"], [WHBAR_EVM, 3000, SAUCE_EVM]);
+      const slip = BigInt(Math.min(500, Math.max(50, decision.slippage_bps || 200)));
 
-      const sim = await publicClient.simulateContract({
-        account: account.address,
-        address: SAUCERSWAP_V2_ROUTER,
-        abi: SAUCERSWAP_ROUTER_ABI,
-        functionName: "exactInput",
-        args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInTinybars, amountOutMinimum: 0n }],
-        value: valueWeibars
-      });
+      if (effectiveAction === "HEDGE") {
+        const amountInTinybars = BigInt(Math.round(cappedHbar * 1e8));
+        const valueWeibars = amountInTinybars * 10_000_000_000n;
+        const swapPath = encodePacked(["address", "uint24", "address"], [WHBAR_EVM, 3000, SAUCE_EVM]);
 
-      // Spot-anchored sanity check against pool slot0 spot price (prevents executing into severely manipulated pool state)
-      const simSauceOut = Number(sim.result) / 1e6;
-      if (whbarSauceSpot > 0) {
+        const sim = await publicClient.simulateContract({
+          account: account.address,
+          address: SAUCERSWAP_V2_ROUTER,
+          abi: SAUCERSWAP_ROUTER_ABI,
+          functionName: "exactInput",
+          args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInTinybars, amountOutMinimum: 0n }],
+          value: valueWeibars
+        });
+
+        const simSauceOut = Number(sim.result) / 1e6;
         const spotExpectedSauce = cappedHbar * whbarSauceSpot;
         const deviation = Math.abs(simSauceOut - spotExpectedSauce) / spotExpectedSauce;
         if (deviation > 0.15) {
           throw new Error(
-            `Simulated swap output (${simSauceOut.toFixed(4)} SAUCE) deviated ${(deviation * 100).toFixed(1)}% from slot0 spot reference (${spotExpectedSauce.toFixed(4)} SAUCE)`
+            `Simulated HEDGE output (${simSauceOut.toFixed(4)} SAUCE) deviated ${(deviation * 100).toFixed(1)}% from slot0 spot reference (${spotExpectedSauce.toFixed(4)} SAUCE)`
           );
         }
-      }
 
-      const slip = BigInt(Math.min(500, Math.max(50, decision.slippage_bps || 200)));
-      const minOut = (sim.result * (10_000n - slip)) / 10_000n;
-      const gasPrice = await publicClient.getGasPrice();
+        const minOut = (sim.result * (10_000n - slip)) / 10_000n;
+        const gasPrice = await publicClient.getGasPrice();
+        const txHash = await walletClient.writeContract({
+          address: SAUCERSWAP_V2_ROUTER,
+          abi: SAUCERSWAP_ROUTER_ABI,
+          functionName: "exactInput",
+          args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInTinybars, amountOutMinimum: minOut }],
+          value: valueWeibars,
+          gas: 1_100_000n,
+          gasPrice
+        });
+        const rcpt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 45_000 });
+        if (rcpt.status !== "success") {
+          throw new Error(`SaucerSwap V2 autonomous HEDGE reverted (tx=${txHash})`);
+        }
 
-      const txHash = await walletClient.writeContract({
-        address: SAUCERSWAP_V2_ROUTER,
-        abi: SAUCERSWAP_ROUTER_ABI,
-        functionName: "exactInput",
-        args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInTinybars, amountOutMinimum: minOut }],
-        value: valueWeibars,
-        gas: 1_100_000n,
-        gasPrice
-      });
-      const rcpt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 45_000 });
-      if (rcpt.status !== "success") {
-        throw new Error(`SaucerSwap V2 autonomous hedge reverted (tx=${txHash})`);
-      }
-
-      // Check actual post-trade SAUCE balance delta via Mirror Node (allow brief indexing lag, up to 2 polls)
-      let actualSauceReceived = null;
-      if (portfolioBefore.ok) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          await new Promise((r) => setTimeout(r, attempt === 0 ? 2500 : 2000));
-          const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
-          if (portfolioAfter?.ok && portfolioAfter.sauceBalance > sauceBalance) {
-            actualSauceReceived = Number((portfolioAfter.sauceBalance - sauceBalance).toFixed(4));
-            break;
+        let actualSauceReceived = null;
+        if (portfolioBefore.ok) {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            await new Promise((r) => setTimeout(r, attempt === 0 ? 2500 : 2000));
+            const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
+            if (portfolioAfter?.ok && portfolioAfter.sauceRaw > portfolioBefore.sauceRaw) {
+              actualSauceReceived = Number(((portfolioAfter.sauceRaw - portfolioBefore.sauceRaw) / 1e6).toFixed(4));
+              break;
+            }
           }
         }
-      }
 
-      execution = {
-        executed: true,
-        routerContractId: "0.0.1414040",
-        routerEvmAddress: SAUCERSWAP_V2_ROUTER,
-        pair: "WHBAR -> SAUCE (0.30%)",
-        amountInHbar: cappedHbar.toFixed(4),
-        expectedSauceOut: simSauceOut.toFixed(4),
-        actualSauceOut: actualSauceReceived !== null ? actualSauceReceived.toFixed(4) : simSauceOut.toFixed(4),
-        actualSauceVerifiedOnMirror: actualSauceReceived !== null,
-        minSauceOut: (Number(minOut) / 1e6).toFixed(4),
-        slippageBps: Number(slip),
-        gasUsed: rcpt.gasUsed.toString(),
-        txHash,
-        hashscanTxUrl: `https://hashscan.io/testnet/transaction/${txHash}`
-      };
+        execution = {
+          executed: true,
+          direction: "HEDGE",
+          routerContractId: "0.0.1414040",
+          routerEvmAddress: SAUCERSWAP_V2_ROUTER,
+          pair: "WHBAR -> SAUCE (0.30%)",
+          amountInHbar: cappedHbar.toFixed(4),
+          expectedSauceOut: simSauceOut.toFixed(4),
+          actualSauceOut: actualSauceReceived !== null ? actualSauceReceived.toFixed(4) : simSauceOut.toFixed(4),
+          actualSauceVerifiedOnMirror: actualSauceReceived !== null,
+          minSauceOut: (Number(minOut) / 1e6).toFixed(4),
+          slippageBps: Number(slip),
+          gasUsed: rcpt.gasUsed.toString(),
+          txHash,
+          hashscanTxUrl: `https://hashscan.io/testnet/transaction/${txHash}`
+        };
+      } else {
+        // Bidirectional DE_RISK_UNWIND: SAUCE -> WHBAR (0.30% pool) via SaucerSwap V2 exactInput
+        const amountInSauceRaw = BigInt(Math.round(cappedSauce * 1e6));
+        const swapPath = encodePacked(["address", "uint24", "address"], [SAUCE_EVM, 3000, WHBAR_EVM]);
+
+        // Ensure bounded ERC-20 SAUCE allowance for SaucerSwap V2 Router
+        const currentAllowance = await publicClient.readContract({
+          address: SAUCE_EVM,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [account.address, SAUCERSWAP_V2_ROUTER]
+        });
+        let approveTxHash = null;
+        if (currentAllowance < amountInSauceRaw) {
+          const gasPriceApp = await publicClient.getGasPrice();
+          approveTxHash = await walletClient.writeContract({
+            address: SAUCE_EVM,
+            abi: ERC20_APPROVE_ABI,
+            functionName: "approve",
+            args: [SAUCERSWAP_V2_ROUTER, 50_000_000n], // Bounded 50 SAUCE allowance
+            gas: 900_000n,
+            gasPrice: gasPriceApp
+          });
+          const appRcpt = await publicClient.waitForTransactionReceipt({ hash: approveTxHash, timeout: 45_000 });
+          if (appRcpt.status !== "success") {
+            throw new Error(`SAUCE approve reverted (tx=${approveTxHash})`);
+          }
+        }
+
+        const sim = await publicClient.simulateContract({
+          account: account.address,
+          address: SAUCERSWAP_V2_ROUTER,
+          abi: SAUCERSWAP_ROUTER_ABI,
+          functionName: "exactInput",
+          args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInSauceRaw, amountOutMinimum: 0n }]
+        });
+
+        const simWhbarOut = Number(sim.result) / 1e8;
+        const spotExpectedWhbar = cappedSauce / whbarSauceSpot;
+        const deviation = Math.abs(simWhbarOut - spotExpectedWhbar) / spotExpectedWhbar;
+        if (deviation > 0.15) {
+          throw new Error(
+            `Simulated UNWIND output (${simWhbarOut.toFixed(4)} WHBAR) deviated ${(deviation * 100).toFixed(1)}% from slot0 spot reference (${spotExpectedWhbar.toFixed(4)} WHBAR)`
+          );
+        }
+
+        const minOut = (sim.result * (10_000n - slip)) / 10_000n;
+        const gasPrice = await publicClient.getGasPrice();
+        const txHash = await walletClient.writeContract({
+          address: SAUCERSWAP_V2_ROUTER,
+          abi: SAUCERSWAP_ROUTER_ABI,
+          functionName: "exactInput",
+          args: [{ path: swapPath, recipient: account.address, deadline, amountIn: amountInSauceRaw, amountOutMinimum: minOut }],
+          gas: 1_100_000n,
+          gasPrice
+        });
+        const rcpt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 45_000 });
+        if (rcpt.status !== "success") {
+          throw new Error(`SaucerSwap V2 autonomous DE_RISK_UNWIND reverted (tx=${txHash})`);
+        }
+
+        let actualSauceSpent = null;
+        if (portfolioBefore.ok) {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            await new Promise((r) => setTimeout(r, attempt === 0 ? 2500 : 2000));
+            const portfolioAfter = await fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID).catch(() => null);
+            if (portfolioAfter?.ok && portfolioAfter.sauceRaw < portfolioBefore.sauceRaw) {
+              actualSauceSpent = Number(((portfolioBefore.sauceRaw - portfolioAfter.sauceRaw) / 1e6).toFixed(4));
+              break;
+            }
+          }
+        }
+
+        execution = {
+          executed: true,
+          direction: "UNWIND",
+          routerContractId: "0.0.1414040",
+          routerEvmAddress: SAUCERSWAP_V2_ROUTER,
+          pair: "SAUCE -> WHBAR (0.30%)",
+          amountInSauce: cappedSauce.toFixed(4),
+          actualSauceSpent: actualSauceSpent !== null ? actualSauceSpent.toFixed(4) : cappedSauce.toFixed(4),
+          expectedWhbarOut: simWhbarOut.toFixed(4),
+          actualWhbarOut: simWhbarOut.toFixed(4),
+          actualSauceVerifiedOnMirror: actualSauceSpent !== null,
+          minWhbarOut: (Number(minOut) / 1e8).toFixed(4),
+          slippageBps: Number(slip),
+          approveTxHash,
+          gasUsed: rcpt.gasUsed.toString(),
+          txHash,
+          hashscanTxUrl: `https://hashscan.io/testnet/transaction/${txHash}`
+        };
+      }
     } catch (swapErr) {
       execution = {
         executed: false,
+        direction: effectiveAction === "DE_RISK_UNWIND" ? "UNWIND" : "HEDGE",
         routerContractId: "0.0.1414040",
         error: swapErr.message
       };
@@ -349,7 +480,7 @@ export async function runAutonomousTreasuryHedge({
       ensName: "actuary.clausecover.eth",
       erc8004AgentId: 267,
       lab: llmRes?.lab || "Deterministic Guardrail",
-      model: llmRes?.model || "inventory-ratio-guardrail",
+      model: llmRes?.model || "bidirectional-inventory-guardrail",
       latencyMs: llmRes?.latencyMs || 0
     },
     vaultSnapshot: {
@@ -366,25 +497,32 @@ export async function runAutonomousTreasuryHedge({
       currentHedgeRatioPct: currentHedgeRatioPct !== null ? Number(currentHedgeRatioPct.toFixed(1)) : null,
       targetHedgeRatioPct: Number(targetHedgeRatioPct.toFixed(1)),
       hedgeGapHbar: Number(hedgeGapHbar.toFixed(4)),
+      excessSauce: Number(excessSauce.toFixed(4)),
       usdcDaiSpot: usdcDaiSpot > 0 ? Number(usdcDaiSpot.toFixed(4)) : null,
       usdcDaiDeviationBps,
       whbarSauceSpot: whbarSauceSpot > 0 ? Number(whbarSauceSpot.toFixed(4)) : null
     },
     guardrails: {
       maxNotionalHbar: MAX_AUTONOMOUS_HEDGE_HBAR,
+      maxUnwindSauce: MAX_AUTONOMOUS_UNWIND_SAUCE,
       enforcedNotionalHbar: cappedHbar,
+      enforcedUnwindSauce: cappedSauce,
       telemetryFailClosed,
+      zeroExposureBlocked,
       overHedgedCapTriggered
     },
     decision: {
       action: effectiveAction,
       hedgeHbar: cappedHbar,
+      unwindSauce: cappedSauce,
       slippageBps: decision.slippage_bps,
       riskAssessment: decision.risk_assessment,
       reasoning: telemetryFailClosed
-        ? `${decision.reasoning} [Fail-closed guardrail overrode HEDGE -> HOLD because live Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable.]`
+        ? `${decision.reasoning} [Fail-closed guardrail overrode ${rawAction} -> HOLD because live Mirror Node inventory or SaucerSwap V2 slot0 spot is unavailable.]`
+        : zeroExposureBlocked
+        ? `${decision.reasoning} [Code guardrail overrode HEDGE -> HOLD because active vault exposure is 0 HBAR.]`
         : overHedgedCapTriggered
-        ? `${decision.reasoning} [Code guardrail overrode HEDGE -> DE_RISK_HOLD because SAUCE ratio ${currentHedgeRatioPct.toFixed(1)}% exceeds target cap.]`
+        ? `${decision.reasoning} [Code guardrail overrode HEDGE -> ${effectiveAction} because SAUCE ratio ${currentHedgeRatioPct.toFixed(1)}% exceeds target cap.]`
         : decision.reasoning
     },
     execution,

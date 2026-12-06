@@ -444,7 +444,8 @@
             <div class="hedge-agent-head">
               <div>
                 <div class="micro-label" data-i18n="hedge_agent_label">AUTONOMOUS HEDERA TREASURY HEDGE AGENT (SAUCERSWAP V2)</div>
-                <p class="hedge-agent-desc" data-i18n-html="hedge_agent_desc">Reads live PolicyVaultV2 exposure, Mirror Node SAUCE inventory ratio, and SaucerSwap V2 <code>slot0</code> pools to decide <code>HEDGE</code> / <code>HOLD</code> / <code>DE_RISK_HOLD</code> and execute bounded swaps (&le; 0.02 HBAR) on Router <code>0.0.1414040</code>.</p>
+                <p class="hedge-agent-desc" data-i18n-html="hedge_agent_desc">Reads live PolicyVaultV2 exposure, Mirror Node SAUCE reserve ratio, and SaucerSwap V2 <code>slot0</code> pools to execute bidirectional <code>HEDGE</code> (WHBAR &rarr; SAUCE &le; 0.02 HBAR) or <code>DE_RISK_UNWIND</code> (SAUCE &rarr; WHBAR &le; 1.0 SAUCE) on Router <code>0.0.1414040</code>.</p>
+                <div id="tab3TreasuryTelemetry" class="micro-label tabular-nums" style="margin-top:6px;color:var(--emerald);">SAUCE Reserve: — · Ratio: — / Target —</div>
               </div>
               <button id="btnHederaAgentHedge" class="btn btn-primary btn-sm" type="button" data-i18n="btn_run_hedge">Run AI Treasury Hedge</button>
             </div>

@@ -6,15 +6,20 @@
  * Also refreshes Sepolia Uniswap v4 ClauseCoverHook via 2-of-3 EIP-712 quorum (TRIGGERED 1.50%)
  * and updates `policy-3.clausecover.eth` status on Sepolia ENSv2 if the payout executes.
  *
+ * Fully idempotent across retries:
+ *   - Skips duplicate recordLabAttestation (checks `existingAtt.submitted && existingAtt.triggered`)
+ *   - Treats `NO_NEW_VALID_SIGNATURES` / `SCHEDULE_ALREADY_EXECUTED` as idempotent success
+ *   - If Policy #3 is already PAID_OUT (status === 2), jumps straight to Sepolia v4 / ENSv2 sync
+ *
  * Usage:
- *   node scripts/settle-policy3-sunday.mjs --dry-run   # Verify exact clauseHash & live Snapshot state safely
+ *   node scripts/settle-policy3-sunday.mjs --dry-run   # Verify exact clauseHash, Sepolia getPoolShield & Snapshot safely
  *   node scripts/settle-policy3-sunday.mjs             # Execute live settlement after 15:58:48 UTC
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
-import { createPublicClient, createWalletClient, http, fallback, encodeFunctionData, parseAbi } from "viem";
+import { createPublicClient, createWalletClient, http, fallback, parseAbi, keccak256, encodePacked } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import {
@@ -32,7 +37,8 @@ import {
   createHederaClient,
   publishHcsMessage,
   submitLabScheduleSign,
-  fetchScheduleStatus
+  fetchScheduleStatus,
+  fetchHcsMessages
 } from "../packages/hedera/index.mjs";
 import { SEPOLIA_ENSV2_CONTRACTS, dnsEncode } from "../packages/ens/index.mjs";
 
@@ -45,12 +51,13 @@ const RESOLVER_SET_TEXT_ABI = parseAbi(["function setText(bytes name, string key
 async function relayV4TriggeredQuorum({ sepDep, sepPub, sepWal, evidenceHash, hcsSequence, signerKeys, expectedClauseHash }) {
   const hookAddr = sepDep.clauseCoverHook.address;
   const poolId = sepDep.v4Pool.poolId;
+  // IMPORTANT: use `getPoolShield` (named struct), NOT `poolShields` (positional array)!
   const [shield, effState] = await Promise.all([
-    sepPub.readContract({ address: hookAddr, abi: CLAUSECOVER_HOOK_ABI, functionName: "poolShields", args: [poolId] }),
+    sepPub.readContract({ address: hookAddr, abi: CLAUSECOVER_HOOK_ABI, functionName: "getPoolShield", args: [poolId] }),
     sepPub.readContract({ address: hookAddr, abi: CLAUSECOVER_HOOK_ABI, functionName: "effectiveState", args: [poolId] })
   ]);
   if (expectedClauseHash && String(expectedClauseHash).toLowerCase() !== String(shield.clauseHash).toLowerCase()) {
-    return { skipped: true, reason: "clauseHash mismatch with bound Sepolia hook pool" };
+    return { skipped: true, reason: `clauseHash mismatch (${shield.clauseHash} vs ${expectedClauseHash})` };
   }
   if (Number(effState) === 2) return { skipped: true, reason: "Pool already TRIGGERED" };
   const nextHcsSeq = BigInt(Math.max(Number(hcsSequence || 1), Number(shield.lastHcsSequence || 0)));
@@ -67,7 +74,15 @@ async function relayV4TriggeredQuorum({ sepDep, sepPub, sepWal, evidenceHash, hc
       { name: "deadline", type: "uint64" }
     ]
   };
-  const message = { poolId, newState: 2, clauseHash: shield.clauseHash, evidenceHash, hcsSequence: nextHcsSeq, nonce: shield.nonce, deadline };
+  const message = {
+    poolId,
+    newState: 2,
+    clauseHash: shield.clauseHash,
+    evidenceHash,
+    hcsSequence: nextHcsSeq,
+    nonce: shield.nonce,
+    deadline
+  };
   const [acct0, acct1] = [privateKeyToAccount(signerKeys[0]), privateKeyToAccount(signerKeys[1])];
   const [sig0, sig1] = await Promise.all([
     acct0.signTypedData({ domain, types, primaryType: "ClauseCoverAlert", message }),
@@ -91,7 +106,7 @@ async function main() {
   const sepDep = JSON.parse(fs.readFileSync(path.join(ROOT, "deployments/sepolia-v4.json"), "utf8"));
   const p3 = hedDep.liveProofs.policy3_flagship_ampleforth_live;
 
-  // Load canonical Policy #3 clause text from DEFAULT_PRESET_CLAUSES and assert exact on-chain clauseHash match!
+  // Load canonical Policy #3 clause text from DEFAULT_PRESET_CLAUSES and assert exact on-chain clauseHash match
   const preset = DEFAULT_PRESET_CLAUSES.find((c) => c.id === "ampleforth-dao-dissolution");
   if (!preset?.clauseText) {
     throw new Error("Missing ampleforth-dao-dissolution preset in DEFAULT_PRESET_CLAUSES");
@@ -108,155 +123,212 @@ async function main() {
 
   console.log("Fetching live Snapshot GraphQL proposal:", FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
   const snap = await fetchSnapshotProposal(FLAGSHIP_AMPLEFORTH_PROPOSAL_ID);
-  console.log("Snapshot state:", snap.proposal.state, "| votes:", snap.proposal.votes, "| end:", snap.endUtc);
+  const snapEndIso = snap.proposal?.end ? new Date(Number(snap.proposal.end) * 1000).toISOString() : "unknown";
+  console.log(
+    "Snapshot state:",
+    snap.proposal.state,
+    "| votes:",
+    snap.proposal.votes,
+    "| scores_total:",
+    snap.proposal.scores_total,
+    "| end:",
+    snapEndIso
+  );
+
+  const hedPub = createPublicClient({
+    chain: HEDERA_TESTNET_CHAIN,
+    transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
+  });
+  const sepTransport = fallback([
+    http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
+    http("https://sepolia.drpc.org", { retryCount: 2 })
+  ]);
+  const sepPub = createPublicClient({ chain: sepolia, transport: sepTransport });
+
+  const onchainPol = await hedPub.readContract({
+    address: hedDep.policyVault.evmAddress,
+    abi: POLICY_VAULT_V2_ABI,
+    functionName: "getPolicy",
+    args: [3n]
+  });
 
   if (dryRun) {
-    const hedPub = createPublicClient({ chain: HEDERA_TESTNET_CHAIN, transport: http("https://testnet.hashio.io/api") });
-    const onchainPol = await hedPub.readContract({
-      address: hedDep.policyVault.evmAddress,
-      abi: POLICY_VAULT_V2_ABI,
-      functionName: "getPolicy",
-      args: [3n]
-    });
-    const sched = await fetchScheduleStatus(p3.payoutSchedule.scheduleId);
+    const [sched, shield] = await Promise.all([
+      fetchScheduleStatus(p3.payoutSchedule.scheduleId),
+      sepPub.readContract({
+        address: sepDep.clauseCoverHook.address,
+        abi: CLAUSECOVER_HOOK_ABI,
+        functionName: "getPoolShield",
+        args: [sepDep.v4Pool.poolId]
+      })
+    ]);
     console.log("DRY-RUN PASS:");
-    console.log("  - On-chain Policy #3 status:", Number(onchainPol.status), "(0=ACTIVE, 2=PAID_OUT)");
-    console.log("  - On-chain clauseHash match:", onchainPol.clauseHash.toLowerCase() === clauseHash.toLowerCase());
+    console.log("  - On-chain Policy #3 status:", Number(onchainPol.status), "(1=ACTIVE, 2=PAID_OUT, 3=EXPIRED_REFUNDED)");
+    console.log("  - On-chain Policy #3 clauseHash match:", onchainPol.clauseHash.toLowerCase() === clauseHash.toLowerCase());
+    console.log("  - Sepolia v4 getPoolShield clauseHash match:", String(shield.clauseHash).toLowerCase() === clauseHash.toLowerCase());
+    console.log("  - Sepolia v4 nonce / lastHcsSequence:", Number(shield.nonce), "/", Number(shield.lastHcsSequence));
     console.log("  - Schedule 0.0.11743019 executed_timestamp:", sched?.executed_timestamp || "pending");
     console.log("  - Ready to execute live right after Sun Dec 6 2026 15:58:48 UTC.");
     return;
   }
 
-  if (String(snap.proposal.state).toLowerCase() !== "closed") {
-    console.log("Proposal is still OPEN (not yet closed). Re-run after 2026-12-06T15:58:50Z.");
-    return;
-  }
-
-  const evaluation = await evaluateClaimTribunal({
-    policyId: 3,
-    clauseText: canonicalObj.clauseText,
-    clauseHash,
-    allowedDomains: canonicalObj.allowedDomains,
-    sourceUrl: "https://hub.snapshot.org/graphql",
-    rawSourceText: snap.canonicalText,
-    apiKey: process.env.OPENCODE_GO_API_KEY
-  });
-  console.log("Tribunal verdict:", evaluation.consensusOutcome, `(${evaluation.quorumAchieved}/3)`);
-  if (!evaluation.quorumMet) {
-    console.log("Quorum not met; leaving Policy #3 untouched.");
-    return;
-  }
-
-  const hedPub = createPublicClient({ chain: HEDERA_TESTNET_CHAIN, transport: http("https://testnet.hashio.io/api") });
-  const hClient = createHederaClient(process.env.DEPLOYER_HEDERA_ACCOUNT_ID, normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
-  let hcs = null;
-  const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
   const labKeys = [
     normalizePrivateKey(process.env.LAB_A_PRIVATE_KEY),
     normalizePrivateKey(process.env.LAB_B_PRIVATE_KEY),
     normalizePrivateKey(process.env.LAB_C_PRIVATE_KEY)
   ];
 
-  try {
-    hcs = await publishHcsMessage(hClient, hedDep.hcsTopic.topicId, {
-      type: "FLAGSHIP_POLICY3_LIVE_SETTLEMENT",
-      policyId: 3,
-      proposalId: FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
-      clauseHash,
-      outcome: evaluation.consensusOutcome,
-      quorum: `${evaluation.quorumAchieved}/3`,
-      panel: evaluation.labs.map((l) => `${l.lab}/${l.model}=${l.finalDecision}`).join(" | ")
-    });
-    console.log("Published HCS settlement log:", hcs);
+  let paidOut = Number(onchainPol.status) === 2;
+  let relayEvidenceHash = keccak256(encodePacked(["string", "bytes32"], ["policy3-settled-", clauseHash]));
+  let relayHcsSeq = 18;
+  let relaySignerKeys = [labKeys[0], labKeys[2]];
 
-    for (const sl of signingLabs) {
-      const labAcct = privateKeyToAccount(labKeys[sl.index]);
-      const existingAtt = await hedPub.readContract({
-        address: hedDep.policyVault.evmAddress,
-        abi: POLICY_VAULT_V2_ABI,
-        functionName: "getAttestation",
-        args: [3n, labAcct.address]
+  if (paidOut) {
+    console.log("Policy #3 is ALREADY PAID_OUT on Hedera PolicyVaultV2; skipping Hedera settlement and syncing Sepolia v4 + ENSv2...");
+    const latestHcs = await fetchHcsMessages(hedDep.hcsTopic.topicId, 1).catch(() => []);
+    if (latestHcs[0]?.sequenceNumber) relayHcsSeq = Number(latestHcs[0].sequenceNumber);
+  } else {
+    if (String(snap.proposal.state).toLowerCase() !== "closed") {
+      console.log("Proposal is still OPEN (not yet closed). Re-run after 2026-12-06T15:58:50Z.");
+      return;
+    }
+    if (!(Number(snap.proposal.scores_total || 0) > 0)) {
+      console.log("Snapshot proposal closed but scores_total not yet indexed (>0). Re-run in 30s.");
+      return;
+    }
+
+    const evaluation = await evaluateClaimTribunal({
+      policyId: 3,
+      clauseText: canonicalObj.clauseText,
+      clauseHash,
+      allowedDomains: canonicalObj.allowedDomains,
+      sourceUrl: "https://hub.snapshot.org/graphql",
+      rawSourceText: snap.canonicalText,
+      apiKey: process.env.OPENCODE_GO_API_KEY
+    });
+    console.log("Tribunal verdict:", evaluation.consensusOutcome, `(${evaluation.quorumAchieved}/3)`);
+    if (!evaluation.quorumMet) {
+      console.log("Quorum not met; leaving Policy #3 untouched.");
+      return;
+    }
+
+    const signingLabs = evaluation.labs.filter((l) => l.willSignSchedule).slice(0, 2);
+    relayEvidenceHash = signingLabs[0].evidenceHash;
+    relaySignerKeys = signingLabs.map((sl) => labKeys[sl.index]);
+
+    const hClient = createHederaClient(process.env.DEPLOYER_HEDERA_ACCOUNT_ID, normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
+    try {
+      const hcs = await publishHcsMessage(hClient, hedDep.hcsTopic.topicId, {
+        type: "FLAGSHIP_POLICY3_LIVE_SETTLEMENT",
+        policyId: 3,
+        proposalId: FLAGSHIP_AMPLEFORTH_PROPOSAL_ID,
+        clauseHash,
+        outcome: evaluation.consensusOutcome,
+        quorum: `${evaluation.quorumAchieved}/3`,
+        panel: evaluation.labs.map((l) => `${l.lab}/${l.model}=${l.finalDecision}`).join(" | ")
       });
-      if (existingAtt?.attested && existingAtt?.triggered) {
-        console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
-      } else {
-        const wLab = createWalletClient({ account: labAcct, chain: HEDERA_TESTNET_CHAIN, transport: http("https://testnet.hashio.io/api") });
-        const attTx = await wLab.writeContract({
+      relayHcsSeq = Number(hcs.sequenceNumber);
+      console.log("Published HCS settlement log:", hcs);
+
+      for (const sl of signingLabs) {
+        const labAcct = privateKeyToAccount(labKeys[sl.index]);
+        const existingAtt = await hedPub.readContract({
           address: hedDep.policyVault.evmAddress,
           abi: POLICY_VAULT_V2_ABI,
-          functionName: "recordLabAttestation",
-          args: [3n, true, sl.evidenceHash, BigInt(hcs.sequenceNumber)],
-          gas: 350_000n
+          functionName: "getAttestation",
+          args: [3n, labAcct.address]
         });
-        const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
-        if (attRcpt.status !== "success") {
-          throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
+        if (existingAtt?.submitted && existingAtt?.triggered) {
+          console.log(`Lab ${sl.name} already attested TRIGGERED on-chain; skipping duplicate tx.`);
+        } else {
+          const wLab = createWalletClient({
+            account: labAcct,
+            chain: HEDERA_TESTNET_CHAIN,
+            transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350 })
+          });
+          const attTx = await wLab.writeContract({
+            address: hedDep.policyVault.evmAddress,
+            abi: POLICY_VAULT_V2_ABI,
+            functionName: "recordLabAttestation",
+            args: [3n, true, sl.evidenceHash, BigInt(hcs.sequenceNumber)],
+            gas: 350_000n
+          });
+          const attRcpt = await hedPub.waitForTransactionReceipt({ hash: attTx });
+          if (attRcpt.status !== "success") {
+            throw new Error(`recordLabAttestation reverted for ${sl.name} (tx=${attTx})`);
+          }
+          console.log(`Recorded lab attestation (${sl.name}):`, attTx);
         }
-        console.log(`Recorded lab attestation (${sl.name}):`, attTx);
-      }
-      const signRes = await submitLabScheduleSign(hClient, p3.payoutSchedule.scheduleId, labKeys[sl.index]);
-      console.log(`Submitted native ScheduleSign (${sl.name}):`, signRes);
-    }
 
-    // Poll Hedera PolicyVaultV2 & Mirror Node until status == PAID_OUT (2)
-    let paidOut = false;
-    for (let i = 0; i < 8; i++) {
-      await new Promise((r) => setTimeout(r, 3000));
-      const pol = await hedPub.readContract({
-        address: hedDep.policyVault.evmAddress,
-        abi: POLICY_VAULT_V2_ABI,
-        functionName: "getPolicy",
-        args: [3n]
+        try {
+          const signRes = await submitLabScheduleSign(hClient, p3.payoutSchedule.scheduleId, labKeys[sl.index]);
+          console.log(`Submitted native ScheduleSign (${sl.name}):`, signRes);
+        } catch (signErr) {
+          const msg = String(signErr?.message || signErr);
+          if (/NO_NEW_VALID_SIGNATURES|SCHEDULE_ALREADY_EXECUTED/i.test(msg)) {
+            console.log(`ScheduleSign (${sl.name}) already recorded/executed (${msg.slice(0, 80)}); continuing.`);
+          } else {
+            throw signErr;
+          }
+        }
+      }
+
+      // Poll Hedera PolicyVaultV2 & Mirror Node until status == PAID_OUT (2)
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const pol = await hedPub.readContract({
+          address: hedDep.policyVault.evmAddress,
+          abi: POLICY_VAULT_V2_ABI,
+          functionName: "getPolicy",
+          args: [3n]
+        });
+        const sched = await fetchScheduleStatus(p3.payoutSchedule.scheduleId).catch(() => null);
+        console.log(`Poll #${i + 1}: vault status=${Number(pol.status)}, schedule executed=${sched?.executed_timestamp || "pending"}`);
+        if (Number(pol.status) === 2) {
+          paidOut = true;
+          break;
+        }
+      }
+    } finally {
+      hClient.close();
+    }
+  }
+
+  if (paidOut) {
+    console.log("Policy #3 PAID_OUT confirmed on Hedera PolicyVaultV2!");
+    const depAcct = privateKeyToAccount(normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
+    const sepWal = createWalletClient({ account: depAcct, chain: sepolia, transport: sepTransport });
+
+    // 1. Relay live 2-of-3 EIP-712 TRIGGERED (1.50%) surge to Sepolia Uniswap v4 ClauseCoverHook (refreshes 24h TTL)
+    try {
+      const relay = await relayV4TriggeredQuorum({
+        sepDep,
+        sepPub,
+        sepWal,
+        evidenceHash: relayEvidenceHash,
+        hcsSequence: relayHcsSeq,
+        signerKeys: relaySignerKeys,
+        expectedClauseHash: clauseHash
       });
-      const sched = await fetchScheduleStatus(p3.payoutSchedule.scheduleId).catch(() => null);
-      console.log(`Poll #${i + 1}: vault status=${Number(pol.status)}, schedule executed=${sched?.executed_timestamp || "pending"}`);
-      if (Number(pol.status) === 2) {
-        paidOut = true;
-        break;
-      }
+      console.log("Relayed Sepolia Uniswap v4 TRIGGERED surge:", relay);
+    } catch (e) {
+      console.warn("Sepolia v4 surge relay warning:", e.message);
     }
 
-    if (paidOut) {
-      console.log("Policy #3 PAID_OUT confirmed on Hedera PolicyVaultV2!");
-      // 1. Relay live 2-of-3 EIP-712 TRIGGERED (1.50%) surge to Sepolia Uniswap v4 ClauseCoverHook (refreshes 24h TTL)
-      const depAcct = privateKeyToAccount(normalizePrivateKey(process.env.DEPLOYER_PRIVATE_KEY));
-      const sepTransport = fallback([
-        http("https://ethereum-sepolia-rpc.publicnode.com", { retryCount: 2 }),
-        http("https://sepolia.drpc.org", { retryCount: 2 })
-      ]);
-      const sepPub = createPublicClient({ chain: sepolia, transport: sepTransport });
-      const sepWal = createWalletClient({ account: depAcct, chain: sepolia, transport: sepTransport });
-      try {
-        const relay = await relayV4TriggeredQuorum({
-          sepDep,
-          sepPub,
-          sepWal,
-          evidenceHash: signingLabs[0].evidenceHash,
-          hcsSequence: Number(hcs.sequenceNumber),
-          signerKeys: signingLabs.map((sl) => labKeys[sl.index]),
-          expectedClauseHash: clauseHash
-        });
-        console.log("Relayed Sepolia Uniswap v4 TRIGGERED surge:", relay);
-      } catch (e) {
-        console.warn("Sepolia v4 surge relay warning:", e.message);
-      }
-
-      // 2. Update policy-3.clausecover.eth policy.status -> PAID_OUT on Sepolia ENSv2
-      try {
-        const tx = await sepWal.writeContract({
-          address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
-          abi: RESOLVER_SET_TEXT_ABI,
-          functionName: "setText",
-          args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
-        });
-        await sepPub.waitForTransactionReceipt({ hash: tx });
-        console.log("Updated policy-3.clausecover.eth policy.status = PAID_OUT:", tx);
-      } catch (e) {
-        console.warn("ENSv2 policy-3 status update warning:", e.message);
-      }
+    // 2. Update policy-3.clausecover.eth policy.status -> PAID_OUT on Sepolia ENSv2
+    try {
+      const tx = await sepWal.writeContract({
+        address: SEPOLIA_ENSV2_CONTRACTS.permissionedResolver,
+        abi: RESOLVER_SET_TEXT_ABI,
+        functionName: "setText",
+        args: [dnsEncode("policy-3.clausecover.eth"), "policy.status", "PAID_OUT"]
+      });
+      const rcpt = await sepPub.waitForTransactionReceipt({ hash: tx });
+      if (rcpt.status !== "success") throw new Error(`setText reverted (tx=${tx})`);
+      console.log("Updated policy-3.clausecover.eth policy.status = PAID_OUT:", tx);
+    } catch (e) {
+      console.warn("ENSv2 policy-3 status update warning:", e.message);
     }
-  } finally {
-    hClient.close();
   }
 }
 

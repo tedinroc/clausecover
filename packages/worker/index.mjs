@@ -33,6 +33,8 @@ import { runUnderwriterRfq, UNDERWRITER_DESKS } from "../agents/underwriters.mjs
 import { evaluateClaimTribunal, TRIBUNAL_LABS } from "../agents/tribunal.mjs";
 import {
   runAutonomousTreasuryHedge,
+  fetchHederaTreasuryPortfolio,
+  TREASURY_ACCOUNT_ID,
   buildRootA2aAgentCard,
   buildDeskA2aAgentCard,
   buildMcpManifest
@@ -232,34 +234,39 @@ function checkMutationGuard(request) {
 async function parseJsonBody(request, schema) {
   const lenHeader = Number(request.headers.get("Content-Length") || 0);
   if (lenHeader > 131_072) {
-    return { error: "Request body exceeds 128 KB limit" };
+    return { error: "Request body exceeds 128 KB limit", status: 413 };
   }
   let text;
   try {
     text = await request.text();
   } catch {
-    return { error: "Unable to read request body" };
+    return { error: "Unable to read request body", status: 400 };
   }
   if (text.length > 131_072) {
-    return { error: "Request body exceeds 128 KB limit" };
+    return { error: "Request body exceeds 128 KB limit", status: 413 };
   }
   let raw;
   try {
     raw = JSON.parse(text);
   } catch {
-    return { error: "Malformed JSON request body" };
+    return { error: "Malformed JSON request body", status: 400 };
   }
   let check;
   try {
     check = schema.safeParse(raw);
   } catch {
-    return { error: "Invalid request payload types" };
+    return { error: "Invalid request payload types", status: 400 };
   }
   if (!check.success) {
     const msg = check.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-    return { error: msg };
+    return { error: msg, status: 400 };
   }
   return { data: check.data };
+}
+
+function sanitizeServerError(err) {
+  const raw = err?.shortMessage || err?.message || String(err || "Internal server error");
+  return String(raw).replace(/https?:\/\/[^\s"'<>]+/gi, "[endpoint]").slice(0, 260);
 }
 
 function decodeBase64Utf8(b64) {
@@ -488,7 +495,7 @@ export default {
 
     const hederaClient = createPublicClient({
       chain: HEDERA_TESTNET_CHAIN,
-      transport: http("https://testnet.hashio.io/api")
+      transport: http("https://testnet.hashio.io/api", { retryCount: 2, retryDelay: 350, timeout: 8_000 })
     });
     const { publicClient: sepoliaClient } = makeSepoliaClients(null);
 
@@ -689,44 +696,64 @@ export default {
         let hookLive = null;
         let sessionPolicies = [];
         let saucerSwapLive = null;
+        let treasuryPortfolio = null;
 
-        try {
-          const vaultEvm = hederaDep.policyVault.evmAddress;
-          const uwEvm = hederaDep.actors.underwriter.evmAddress;
-          const p1Id = BigInt(hederaDep.liveProofs?.policy1_2of3_payout?.policyId || 4);
-          const p2Id = BigInt(hederaDep.liveProofs?.policy2_hip1215_auto_expiry?.policyId || 2);
-          const p3Id = BigInt(hederaDep.liveProofs?.policy3_flagship_ampleforth_live?.policyId || 3);
-          const p5Id = hederaDep.policy5_judging_active_depeg?.policyId
-            ? BigInt(hederaDep.policy5_judging_active_depeg.policyId)
-            : null;
-          const [nextId, fees, gasTank, uwStats, p1, p2, p3, p5, sess, ss] = await Promise.all([
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "nextPolicyId" }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "protocolFeesAccrued" }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p1Id] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p2Id] }),
-            hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p3Id] }),
-            p5Id
-              ? hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p5Id] }).catch(() => null)
-              : Promise.resolve(null),
-            loadOnchainSessionPolicies(hederaClient, vaultEvm),
-            fetchSaucerSwapV2Telemetry().catch(() => null)
-          ]);
-          sessionPolicies = sess;
-          saucerSwapLive = ss;
-          vaultLive = {
-            totalPoliciesBound: Number(nextId) - 1,
-            protocolFeesAccruedHbar: tinybarsToHbarStr(fees),
-            availableGasTankHbar: tinybarsToHbarStr(gasTank),
-            underwriterStats: {
-              policiesBound: Number(uwStats.policiesBound),
-              totalCollateralLockedHbar: tinybarsToHbarStr(uwStats.totalCollateralLocked),
-              totalPremiumsEarnedHbar: tinybarsToHbarStr(uwStats.totalPremiumsEarned),
-              totalPayoutsMadeHbar: tinybarsToHbarStr(uwStats.totalPayoutsMade),
-              activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure)
-            },
-            policies: [p1, p2, p3, p5].filter(Boolean).map((p) => ({
+        const vaultEvm = hederaDep.policyVault.evmAddress;
+        const uwEvm = hederaDep.actors.underwriter.evmAddress;
+        const p1Id = BigInt(hederaDep.liveProofs?.policy1_2of3_payout?.policyId || 4);
+        const p2Id = BigInt(hederaDep.liveProofs?.policy2_hip1215_auto_expiry?.policyId || 2);
+        const p3Id = BigInt(hederaDep.liveProofs?.policy3_flagship_ampleforth_live?.policyId || 3);
+        const p5Id = hederaDep.policy5_judging_active_depeg?.policyId
+          ? BigInt(hederaDep.policy5_judging_active_depeg.policyId)
+          : null;
+
+        // Isolate independent upstream calls via Promise.allSettled so one transient Hashio glitch never blanks the dashboard!
+        const [
+          nextIdRes,
+          feesRes,
+          gasTankRes,
+          uwStatsRes,
+          p1Res,
+          p2Res,
+          p3Res,
+          p5Res,
+          sessRes,
+          ssRes,
+          portRes,
+          hookRes
+        ] = await Promise.allSettled([
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "nextPolicyId" }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "protocolFeesAccrued" }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "availableGasTank" }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getUnderwriterStats", args: [uwEvm] }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p1Id] }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p2Id] }),
+          hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p3Id] }),
+          p5Id
+            ? hederaClient.readContract({ address: vaultEvm, abi: POLICY_VAULT_ABI, functionName: "getPolicy", args: [p5Id] })
+            : Promise.resolve(null),
+          loadOnchainSessionPolicies(hederaClient, vaultEvm),
+          fetchSaucerSwapV2Telemetry(),
+          fetchHederaTreasuryPortfolio(TREASURY_ACCOUNT_ID),
+          readLiveV4HookState(sepoliaClient)
+        ]);
+
+        if (sessRes.status === "fulfilled" && Array.isArray(sessRes.value)) sessionPolicies = sessRes.value;
+        if (ssRes.status === "fulfilled") saucerSwapLive = ssRes.value;
+        if (hookRes.status === "fulfilled") hookLive = hookRes.value;
+        else hookLive = { error: sanitizeServerError(hookRes.reason) };
+
+        if (
+          nextIdRes.status === "fulfilled" &&
+          feesRes.status === "fulfilled" &&
+          gasTankRes.status === "fulfilled" &&
+          uwStatsRes.status === "fulfilled"
+        ) {
+          const uwStats = uwStatsRes.value;
+          const policies = [p1Res, p2Res, p3Res, p5Res]
+            .filter((r) => r.status === "fulfilled" && r.value)
+            .map((r) => r.value)
+            .map((p) => ({
               id: Number(p.id),
               status: POLICY_STATUS_NAMES[Number(p.status)] || String(p.status),
               payoutHbar: tinybarsToHbarStr(p.payoutAmount),
@@ -736,16 +763,46 @@ export default {
               clauseHash: p.clauseHash,
               ensPolicyName: p.ensPolicyName,
               expiryScheduleAddress: p.expiryScheduleAddress
-            }))
+            }));
+          vaultLive = {
+            totalPoliciesBound: Number(nextIdRes.value) - 1,
+            protocolFeesAccruedHbar: tinybarsToHbarStr(feesRes.value),
+            availableGasTankHbar: tinybarsToHbarStr(gasTankRes.value),
+            underwriterStats: {
+              policiesBound: Number(uwStats.policiesBound),
+              totalCollateralLockedHbar: tinybarsToHbarStr(uwStats.totalCollateralLocked),
+              totalPremiumsEarnedHbar: tinybarsToHbarStr(uwStats.totalPremiumsEarned),
+              totalPayoutsMadeHbar: tinybarsToHbarStr(uwStats.totalPayoutsMade),
+              activeExposureHbar: tinybarsToHbarStr(uwStats.activeExposure)
+            },
+            policies
           };
-        } catch (e) {
-          vaultLive = { error: e.message };
+        } else {
+          const firstErr = [nextIdRes, feesRes, gasTankRes, uwStatsRes].find((r) => r.status === "rejected");
+          vaultLive = { error: sanitizeServerError(firstErr?.reason || "Hedera RPC temporarily unavailable") };
         }
 
-        try {
-          hookLive = await readLiveV4HookState(sepoliaClient);
-        } catch (e) {
-          hookLive = { error: e.message };
+        if (portRes.status === "fulfilled" && portRes.value?.ok) {
+          const port = portRes.value;
+          const exposureNum = Number(vaultLive?.underwriterStats?.activeExposureHbar || 0);
+          const whbarSaucePool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("SAUCE"));
+          const usdcDaiPool = saucerSwapLive?.pools?.find((p) => String(p.pair || "").toUpperCase().includes("USDC"));
+          const spot = Number(whbarSaucePool?.impliedSpot || 0);
+          const usdcSpot = Number(usdcDaiPool?.impliedSpot || 0);
+          const usdcDevBps = usdcSpot > 0 ? Math.round(Math.abs(usdcSpot - 1.0) * 10_000) : 0;
+          const sauceHbarEq = spot > 0 ? port.sauceBalance / spot : null;
+          const curRatio = sauceHbarEq !== null && exposureNum > 0 ? Number(((sauceHbarEq / exposureNum) * 100).toFixed(1)) : null;
+          const tgtRatio = Math.min(50, 25 + (usdcDevBps >= 20 ? 10 : 0) + (exposureNum >= 0.4 ? 10 : 0));
+          treasuryPortfolio = {
+            accountId: port.accountId,
+            hbarBalance: port.hbarBalance.toFixed(4),
+            sauceBalance: port.sauceBalance.toFixed(4),
+            sauceValueInHbar: sauceHbarEq !== null ? Number(sauceHbarEq.toFixed(4)) : null,
+            whbarSauceSpot: spot > 0 ? spot : null,
+            usdcDaiDeviationBps: usdcDevBps,
+            currentHedgeRatioPct: curRatio,
+            targetHedgeRatioPct: tgtRatio
+          };
         }
 
         return jsonRes(
@@ -758,6 +815,7 @@ export default {
             sepoliaEns: sepoliaEnsDep,
             erc8004: hederaDep.erc8004 || null,
             saucerSwapLive,
+            treasuryPortfolio,
             vaultLive,
             hookLive,
             underwriterDesks: UNDERWRITER_DESKS,
@@ -843,7 +901,7 @@ export default {
           return jsonRes({ ok: false, error: "Rate limit exceeded (max 20 RFQs/min per IP)" }, 429, request);
         }
         const parsed = await parseJsonBody(request, RfqSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         const { clauseText, payoutHbar, durationSec, allowedDomains, snapshotProposalId } = parsed.data;
 
         const canonicalObj = buildCanonicalClauseObject({ clauseText, allowedDomains });
@@ -901,7 +959,7 @@ export default {
         const guardErr = checkMutationGuard(request);
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, BindSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
@@ -1056,7 +1114,7 @@ export default {
           return jsonRes({ ok: false, error: "Rate limit exceeded (max 20 tribunal runs/min per IP)" }, 429, request);
         }
         const parsed = await parseJsonBody(request, TribunalSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         const {
           policyId,
           clauseText,
@@ -1261,7 +1319,7 @@ export default {
             const keys = signingLabs.map((sl) => labKeys[sl.index]).filter(Boolean);
             if (keys.length === 2) {
               const latestHcs = await fetchHcsMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
-              const realHcsSeq = latestHcs[0]?.sequenceNumber || 15;
+              const realHcsSeq = latestHcs[0]?.sequenceNumber || 18;
               v4ShieldAutoSurge = await signAndRelayV4Quorum({
                 targetState: 2, // TRIGGERED (1.50% toxic / 0.05% counter-flow)
                 evidenceHash: signingLabs[0].evidenceHash,
@@ -1306,7 +1364,7 @@ export default {
           return jsonRes({ ok: false, error: "Rate limit exceeded" }, 429, request);
         }
         const parsed = await parseJsonBody(request, AgentHedgeSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         const executeSwap = parsed.data.executeSwap;
         if (executeSwap && !canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
@@ -1340,7 +1398,7 @@ export default {
         const guardErr = checkMutationGuard(request);
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, V4SurgeSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
@@ -1351,7 +1409,7 @@ export default {
         }
 
         const latestHcs = await fetchHcsMessages(hederaDep.hcsTopic.topicId, 1).catch(() => []);
-        const realHcsSeq = latestHcs[0]?.sequenceNumber || 15;
+        const realHcsSeq = latestHcs[0]?.sequenceNumber || 18;
         const evidenceHash = keccak256(
           encodePacked(["string", "uint8", "uint256"], ["clausecover-v4-sandbox-regime-", targetState, BigInt(Date.now())])
         );
@@ -1376,7 +1434,7 @@ export default {
         const guardErr = checkMutationGuard(request);
         if (guardErr) return jsonRes({ ok: false, error: guardErr }, 403, request);
         const parsed = await parseJsonBody(request, V4SwapSchema);
-        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, 400, request);
+        if (parsed.error) return jsonRes({ ok: false, error: parsed.error }, parsed.status || 400, request);
         if (!canWriteOnchain()) {
           return jsonRes({ ok: false, error: "Hourly testnet write budget reached; please retry shortly." }, 429, request);
         }
@@ -1476,7 +1534,7 @@ export default {
       }
       return jsonRes({ ok: false, error: "Not found" }, 404, request);
     } catch (err) {
-      return jsonRes({ ok: false, error: err?.shortMessage || err?.message || String(err) }, 500, request);
+      return jsonRes({ ok: false, error: sanitizeServerError(err) }, 500, request);
     }
   }
 };

@@ -268,6 +268,27 @@ async function main() {
     !emojiSafe.detected && diacriticCatch.detected && cnCatch.detected && b64Catch.detected,
     `Anti-injection precision & recall: emojis safe, NFKD diacritics / Simplified CN / Base64 directives blocked`
   );
+  assert(
+    ensRoot.liveStandardsVerification?.ensip25Bidirectional === true &&
+      ensRoot.liveStandardsVerification?.ensip25ReverseVerifiedCount === 3,
+    `LIVE ENSIP-25 bidirectional verification confirmed (${ensRoot.liveStandardsVerification?.ensip25ReverseVerifiedCount}/${ensRoot.liveStandardsVerification?.ensip25Count} Hedera ERC-8004 tokenURIs)`
+  );
+  const { verifyEnsip28Signature } = await import("../packages/ens/index.mjs");
+  const mock1271Res = await verifyEnsip28Signature({
+    node: ensRoot.node,
+    chainId: 11155111,
+    address: "0x1111111111111111111111111111111111111111",
+    expiresAt: Math.floor(Date.now() / 1000) + 86400,
+    signature: "0x1234",
+    targetClient: {
+      getBytecode: async () => "0x60806040",
+      readContract: async () => "0x1626ba7e"
+    }
+  });
+  assert(
+    mock1271Res.verified === true && mock1271Res.verificationMethod === "eip1271-contract",
+    `ENSIP-28 ERC-1271 smart-account isValidSignature(bytes32,bytes) verifier passes`
+  );
 
   console.log(`\n🎉 ALL ${passedCount} LIVE END-TO-END & RED-TEAM SECURITY CHECKS PASSED!`);
 }

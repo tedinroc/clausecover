@@ -201,5 +201,38 @@
     "hcsSequence": 15,
     "hashscanScheduleUrl": "https://hashscan.io/testnet/schedule/0.0.11747311",
     "hashscanBindUrl": "https://hashscan.io/testnet/transaction/0xcef70d2fe7ea466a08b67b4d40cc56eb4048a78286825e3e248b489478fcad9d"
+  },
+  "autonomousTreasuryBidirectionalProofs": {
+    "routerContractId": "0.0.1414040",
+    "treasuryAccountId": "0.0.11694773",
+    "hedgeBuyProof": {
+      "action": "HEDGE",
+      "pair": "WHBAR -> SAUCE (0.30%)",
+      "amountInHbar": "0.0100",
+      "actualSauceOut": "0.5092",
+      "mirrorVerifiedDelta": true,
+      "currentHedgeRatioPct": 34.4,
+      "targetHedgeRatioPct": 45,
+      "usdcDaiDeviationBps": 23,
+      "txHash": "0xcbb7771234a94264925283b60439e92a8d448cf29a072ccf75afebea9cc88d6e",
+      "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0xcbb7771234a94264925283b60439e92a8d448cf29a072ccf75afebea9cc88d6e",
+      "hcsSequence": 17,
+      "hcsTxId": "0.0.11694773@1796515591.883454541"
+    },
+    "unwindSellProof": {
+      "action": "DE_RISK_UNWIND",
+      "pair": "SAUCE -> WHBAR (0.30%)",
+      "amountInSauce": "1.0000",
+      "actualWhbarOut": "0.0195",
+      "mirrorVerifiedDelta": true,
+      "currentHedgeRatioPct": 65.9,
+      "targetHedgeRatioPct": 35,
+      "usdcDaiDeviationBps": 23,
+      "htsAllowanceTxId": "0.0.11694773@1796526773.332145441",
+      "txHash": "0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661",
+      "hashscanTxUrl": "https://hashscan.io/testnet/transaction/0x593c2a1ac7ecaaf41074ecd997eededc1d54b573a7b0d961526ae654ab3b8661",
+      "hcsSequence": 18,
+      "hcsTxId": "0.0.11694773@1796526855.483061997"
+    }
   }
 }

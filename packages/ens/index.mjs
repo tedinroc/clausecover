@@ -9,7 +9,8 @@ import {
   encodeFunctionData,
   decodeFunctionResult,
   decodeAbiParameters,
-  verifyTypedData
+  verifyTypedData,
+  hashTypedData
 } from "viem";
 import { mainnet, sepolia } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
@@ -64,6 +65,121 @@ const CONTROLLER_ABI = parseAbi([
   "function available(string name) view returns (bool)",
   "function rentPrice(string name, uint256 duration) view returns ((uint256 base, uint256 premium))"
 ]);
+
+const ERC1271_ABI = parseAbi([
+  "function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"
+]);
+const ERC1271_MAGIC_VALUE = "0x1626ba7e";
+
+const ERC8004_TOKEN_URI_ABI = parseAbi([
+  "function tokenURI(uint256 tokenId) view returns (string)"
+]);
+const HEDERA_ERC8004_REGISTRY_ADDR = "0x8004A818BFB912233c491871b3d84c89A494BD9e";
+const HEDERA_TESTNET_CHAIN = {
+  id: 296,
+  name: "Hedera Testnet",
+  nativeCurrency: { name: "HBAR", symbol: "HBAR", decimals: 18 },
+  rpcUrls: { default: { http: ["https://testnet.hashio.io/api"] } }
+};
+
+let _hederaReadClient = null;
+function getHederaReadClient() {
+  if (!_hederaReadClient) {
+    _hederaReadClient = createPublicClient({
+      chain: HEDERA_TESTNET_CHAIN,
+      transport: http("https://testnet.hashio.io/api", { retryCount: 1, retryDelay: 250, timeout: 6_000 })
+    });
+  }
+  return _hederaReadClient;
+}
+
+const _ensip25ReverseCache = new Map();
+const _ERC8004_DESK_MAP = { "267": "actuary", "268": "quant", "269": "contrarian" };
+
+/**
+ * Verifies the reverse direction of ENSIP-25 on Hedera's canonical ERC-8004 Identity Registry:
+ * checks that `tokenURI(agentId)` resolves back to ClauseCover's EIP-8004 registration endpoint.
+ */
+async function verifyEnsip25ReverseOnHedera(ensip25Keys) {
+  const hederaClient = getHederaReadClient();
+  const agentIds = [];
+  for (const key of ensip25Keys) {
+    const m = key.match(/^agent-registration\[0x00010000020128148004a818bfb912233c491871b3d84c89a494bd9e\]\[(\d+)\]$/i);
+    if (m && !agentIds.includes(m[1])) agentIds.push(m[1]);
+  }
+  if (!agentIds.length) return { checked: 0, verifiedCount: 0, bindings: [] };
+
+  const bindings = await Promise.all(
+    agentIds.slice(0, 6).map(async (idStr) => {
+      if (_ensip25ReverseCache.has(idStr)) return _ensip25ReverseCache.get(idStr);
+      try {
+        const uri = await hederaClient.readContract({
+          address: HEDERA_ERC8004_REGISTRY_ADDR,
+          abi: ERC8004_TOKEN_URI_ABI,
+          functionName: "tokenURI",
+          args: [BigInt(idStr)]
+        });
+        const expectedDesk = _ERC8004_DESK_MAP[idStr];
+        const uriStr = String(uri || "");
+        const verified = Boolean(
+          uriStr.startsWith("https://clausecover.pages.dev/api/agents/") &&
+            uriStr.endsWith("/registration.json") &&
+            (!expectedDesk || uriStr.includes(`/api/agents/${expectedDesk}/`))
+        );
+        const rec = { agentId: Number(idStr), tokenUri: uriStr, reverseVerified: verified };
+        if (verified) _ensip25ReverseCache.set(idStr, rec);
+        return rec;
+      } catch (err) {
+        return { agentId: Number(idStr), tokenUri: null, reverseVerified: false, error: err.message?.slice(0, 60) };
+      }
+    })
+  );
+  const verifiedCount = bindings.filter((b) => b.reverseVerified).length;
+  return { checked: bindings.length, verifiedCount, bindings };
+}
+
+/**
+ * Verifies a single ENSIP-28 Consent signature supporting BOTH:
+ * - Smart contract accounts via ERC-1271 `isValidSignature(bytes32, bytes) == 0x1626ba7e`
+ * - Externally Owned Accounts (EOAs) via EIP-712 `verifyTypedData`
+ */
+export async function verifyEnsip28Signature({ node, chainId, address, expiresAt, signature, targetClient = null }) {
+  const message = { node, accountChainId: BigInt(chainId), account: address, expiresAt: BigInt(expiresAt) };
+  if (targetClient) {
+    try {
+      const code = await targetClient.getBytecode({ address });
+      if (code && code !== "0x") {
+        const digest = hashTypedData({
+          domain: ENSIP28_SEPOLIA_DOMAIN,
+          types: ENSIP28_CONSENT_TYPES,
+          primaryType: "Consent",
+          message
+        });
+        const magic = await targetClient.readContract({
+          address,
+          abi: ERC1271_ABI,
+          functionName: "isValidSignature",
+          args: [digest, signature]
+        });
+        return {
+          verified: String(magic || "").toLowerCase() === ERC1271_MAGIC_VALUE,
+          verificationMethod: "eip1271-contract"
+        };
+      }
+    } catch {
+      // Fall through to EOA EIP-712 check only if bytecode inspection failed due to transient RPC issue
+    }
+  }
+  const sigValid = await verifyTypedData({
+    address,
+    domain: ENSIP28_SEPOLIA_DOMAIN,
+    types: ENSIP28_CONSENT_TYPES,
+    primaryType: "Consent",
+    message,
+    signature
+  });
+  return { verified: Boolean(sigValid), verificationMethod: "eip712-eoa" };
+}
 
 export function dnsEncode(name) {
   const clean = String(name || "").trim().toLowerCase().replace(/\.$/, "");
@@ -286,17 +402,29 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
   }
   const cleanChains = chainsHex.slice(2);
   if (cleanChains.length === 0 || cleanChains.length % 64 !== 0) {
-    return { present: true, verifiedCount: 0, totalCount: 0, accounts: [], error: "Malformed accounts-chains" };
+    return { present: true, verifiedCount: 0, totalCount: 0, allVerified: false, accounts: [], error: "Malformed accounts-chains" };
   }
   const chainIds = [];
-  for (let i = 0; i < cleanChains.length && chainIds.length < MAX_ENSIP28_CHAINS; i += 64) {
-    chainIds.push(BigInt("0x" + cleanChains.slice(i, i + 64)));
+  const seenChains = new Set();
+  let truncated = false;
+  for (let i = 0; i < cleanChains.length; i += 64) {
+    const cid = BigInt("0x" + cleanChains.slice(i, i + 64));
+    const key = cid.toString();
+    if (seenChains.has(key)) continue;
+    if (chainIds.length >= MAX_ENSIP28_CHAINS) {
+      truncated = true;
+      break;
+    }
+    seenChains.add(key);
+    chainIds.push(cid);
   }
 
   const dnsName = dnsEncode(ensName);
   const nowSec = BigInt(Math.floor(Date.now() / 1000));
   const maxExpirySec = nowSec + BigInt(2 * 365 * 86400);
   const targets = [];
+  const seenTargets = new Set();
+  let hasMalformedRecord = false;
 
   // Dynamically fetch any accounts[<cid>] list not already pre-fetched in dataRecords
   const resolvedChainAddrs = await Promise.all(
@@ -321,10 +449,20 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
   for (const { cid, hex: addrsHex } of resolvedChainAddrs) {
     if (!addrsHex || addrsHex === "0x") continue;
     const cleanAddrs = addrsHex.slice(2);
-    if (cleanAddrs.length % 64 !== 0) continue;
-    for (let i = 0; i < cleanAddrs.length && targets.length < MAX_ENSIP28_ACCOUNTS; i += 64) {
+    if (cleanAddrs.length % 64 !== 0) {
+      hasMalformedRecord = true;
+      continue;
+    }
+    for (let i = 0; i < cleanAddrs.length; i += 64) {
       const upper12 = cleanAddrs.slice(i, i + 24);
       const addr = ("0x" + cleanAddrs.slice(i + 24, i + 64)).toLowerCase();
+      const dedupKey = `${cid.toString()}:${addr}`;
+      if (seenTargets.has(dedupKey)) continue;
+      if (targets.length >= MAX_ENSIP28_ACCOUNTS) {
+        truncated = true;
+        break;
+      }
+      seenTargets.add(dedupKey);
       // ENSIP-28 address hygiene: upper 12 bytes must be zero and address must not be zero address
       if (!/^0{24}$/.test(upper12) || addr === ZERO_ADDRESS) {
         targets.push({ chainId: cid, address: addr, malformedAddress: true });
@@ -333,6 +471,12 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
       targets.push({ chainId: cid, address: addr, malformedAddress: false });
     }
   }
+
+  const getTargetClient = (cid) => {
+    if (cid === 11155111n) return sepoliaClient;
+    if (cid === 296n) return getHederaReadClient();
+    return null;
+  };
 
   const results = await Promise.all(
     targets.map(async ({ chainId, address, malformedAddress }) => {
@@ -358,21 +502,21 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
         if (expiresAt === 0n || expiresAt <= nowSec || expiresAt > maxExpirySec) {
           return { chainId: Number(chainId), address, expiresAt: Number(expiresAt), verified: false, reason: "invalid_expiry" };
         }
-        const sigValid = await verifyTypedData({
+        const check = await verifyEnsip28Signature({
+          node,
+          chainId,
           address,
-          domain: ENSIP28_SEPOLIA_DOMAIN,
-          types: ENSIP28_CONSENT_TYPES,
-          primaryType: "Consent",
-          message: { node, accountChainId: chainId, account: address, expiresAt },
-          signature
+          expiresAt,
+          signature,
+          targetClient: getTargetClient(chainId)
         });
         return {
           chainId: Number(chainId),
           address,
           expiresAt: Number(expiresAt),
           expiresUtc: new Date(Number(expiresAt) * 1000).toISOString(),
-          verificationMethod: "eip712-eoa",
-          verified: Boolean(sigValid)
+          verificationMethod: check.verificationMethod,
+          verified: check.verified
         };
       } catch (err) {
         return { chainId: Number(chainId), address, verified: false, reason: err.message?.slice(0, 80) || "verify_error" };
@@ -383,10 +527,12 @@ export async function verifyEnsip28OperatedAccounts(ensName, node, dataRecords, 
   const verifiedCount = results.filter((r) => r.verified).length;
   return {
     present: true,
-    verificationMethod: "eip712-eoa",
+    verificationMethod: "eip712-eoa+erc1271",
     verifiedCount,
     totalCount: results.length,
-    allVerified: results.length > 0 && verifiedCount === results.length,
+    truncated,
+    hasMalformedRecord,
+    allVerified: !hasMalformedRecord && !truncated && results.length > 0 && verifiedCount === results.length,
     accounts: results
   };
 }
@@ -472,11 +618,17 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
   const ensip31Parsed = dataRecords["payment-preference"]
     ? parseEnsip31PaymentPreference(dataRecords["payment-preference"])
     : null;
-  const ensip28Verified =
+  const ensip25Keys = Object.keys(records).filter(
+    (k) => k.startsWith("agent-registration[") && String(records[k] || "").trim().length > 0
+  );
+  const [ensip28Verified, ensip25Reverse] = await Promise.all([
     dataRecords["accounts-chains"]
-      ? await verifyEnsip28OperatedAccounts(cleanName, node, dataRecords, sepoliaClient).catch(() => null)
-      : null;
-  const ensip25Keys = Object.keys(records).filter((k) => k.startsWith("agent-registration[") && Boolean(records[k]));
+      ? verifyEnsip28OperatedAccounts(cleanName, node, dataRecords, sepoliaClient).catch(() => null)
+      : Promise.resolve(null),
+    ensip25Keys.length > 0
+      ? verifyEnsip25ReverseOnHedera(ensip25Keys).catch(() => null)
+      : Promise.resolve(null)
+  ]);
 
   const registered = Boolean(
     resolver &&
@@ -496,6 +648,9 @@ export async function resolveSepoliaEnsv2Name(ensName, textKeys = CLAUSECOVER_TE
     liveStandardsVerification: {
       ensip25Verified: ensip25Keys.length > 0,
       ensip25Count: ensip25Keys.length,
+      ensip25ReverseVerifiedCount: ensip25Reverse?.verifiedCount || 0,
+      ensip25Bidirectional: Boolean(ensip25Keys.length > 0 && (ensip25Reverse?.verifiedCount || 0) === ensip25Keys.length),
+      ensip25Bindings: ensip25Reverse?.bindings || [],
       ensip26LiveEndpoints: Boolean(records["agent-endpoint[mcp]"] && records["agent-endpoint[a2a]"]),
       ensip28: ensip28Verified,
       ensip31: ensip31Parsed
